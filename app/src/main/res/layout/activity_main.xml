@@ -1,0 +1,407 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/main"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/space_void"
+    tools:context=".MainActivity">
+
+    <!-- Live CameraX Viewfinder -->
+    <androidx.camera.view.PreviewView
+        android:id="@+id/cameraPreviewView"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        app:implementationMode="performance"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        app:scaleType="fillCenter" />
+
+    <!-- Subtle Cosmic Vignette for sharp star & cyan constellation contrast -->
+    <View
+        android:id="@+id/cosmicVignetteOverlay"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:background="@drawable/bg_cosmic_vignette"
+        android:clickable="false"
+        android:focusable="false"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <!-- Astronomer Red-Light Night-Vision Tint Overlay -->
+    <View
+        android:id="@+id/redLightTintOverlay"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:background="#66450A0A"
+        android:clickable="false"
+        android:focusable="false"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <!-- AR Celestial Overlay -->
+    <com.kthrn2k08s.chronosky.ui.SkyOverlayView
+        android:id="@+id/skyOverlayView"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <!-- Safe-Area HUD Container (padded cleanly via WindowInsets on root ConstraintLayout) -->
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:id="@+id/hudOverlayContainer"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <!-- Observatory Top Row: Unified Telemetry Pill (Left) + Detached Circular Buttons (Right) -->
+        <LinearLayout
+            android:id="@+id/gnssStatusPill"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/bg_tier1_pill"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="12dp"
+            app:layout_constraintEnd_toStartOf="@id/btnQuickSearch"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent">
+
+            <View
+                android:id="@+id/viewGnssDot"
+                android:layout_width="8dp"
+                android:layout_height="8dp"
+                android:background="@drawable/bg_status_dot" />
+
+            <TextView
+                android:id="@+id/tvNavicBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:maxLines="1"
+                android:maxWidth="132dp"
+                android:text="Searching…"
+                android:textColor="@color/starlight_white"
+                android:textSize="12sp" />
+
+            <View
+                android:layout_width="1dp"
+                android:layout_height="16dp"
+                android:layout_marginHorizontal="10dp"
+                android:background="#334155" />
+
+            <androidx.appcompat.widget.AppCompatTextView
+                android:id="@+id/tvCompassTelemetry"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:fontFeatureSettings="tnum"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center_vertical|end"
+                android:maxLines="1"
+                android:text="AZ ---° • EL ---°"
+                android:textColor="#F8FAFC"
+                app:autoSizeMaxTextSize="12sp"
+                app:autoSizeMinTextSize="10sp"
+                app:autoSizeStepGranularity="0.5sp"
+                app:autoSizeTextType="uniform" />
+        </LinearLayout>
+
+        <!-- Detached 38dp Circular Glass Action Buttons -->
+        <ImageButton
+            android:id="@+id/btnQuickSearch"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/bg_tier1_circle"
+            android:contentDescription="Quick Search Celestial Bodies"
+            android:padding="9dp"
+            android:src="@drawable/ic_search"
+            app:layout_constraintEnd_toStartOf="@id/btnRedLightToggle"
+            app:layout_constraintTop_toTopOf="parent" />
+
+        <ImageButton
+            android:id="@+id/btnRedLightToggle"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:background="@drawable/bg_tier1_circle"
+            android:contentDescription="Toggle Astronomer Red-Light Mode"
+            android:padding="9dp"
+            android:src="@drawable/ic_red_light"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toTopOf="parent" />
+
+        <!-- Crosshair Auto-Lock Instant Summary Card -->
+        <LinearLayout
+            android:id="@+id/autoLockCard"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_marginEnd="6dp"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/bg_dark_glass"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="14dp"
+            android:paddingVertical="8dp"
+            android:visibility="gone"
+            app:layout_constraintBottom_toTopOf="@id/modeToggleTrack"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tvAutoLockTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:textColor="@color/starlight_white"
+                    android:textSize="12.5sp" />
+
+                <TextView
+                    android:id="@+id/tvAutoLockMeta"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:textColor="@color/sky_cyan"
+                    android:textSize="10.5sp" />
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:text="DETAILS ›"
+                android:textColor="@color/orbital_emerald"
+                android:textSize="10.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Thumb-Zone Mode Switcher (40dp Pill Track, 12dp above bottom timeline card) -->
+        <LinearLayout
+            android:id="@+id/modeToggleTrack"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginBottom="12dp"
+            android:background="@drawable/bg_mode_track"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="4dp"
+            app:layout_constraintBottom_toTopOf="@id/bottomHud"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent">
+
+            <TextView
+                android:id="@+id/tabVisibleOnly"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:paddingHorizontal="16dp"
+                android:text="Visible Only"
+                android:textColor="#94A3B8"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/tabAllSkyXray"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:background="@drawable/bg_mode_tab_active"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:paddingHorizontal="16dp"
+                android:text="All-Sky X-Ray"
+                android:textColor="#060B19"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Ultra-Compact Bottom Dock: Time Scrubber + Filter Chips -->
+        <LinearLayout
+            android:id="@+id/bottomHud"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_dark_glass"
+            android:orientation="vertical"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="6dp"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="32dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/tvTimeOffset"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:minWidth="64dp"
+                    android:text="LIVE"
+                    android:textColor="@color/navic_amber"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
+
+                <com.google.android.material.slider.Slider
+                    android:id="@+id/timeTravelSlider"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:stepSize="15.0"
+                    android:value="0.0"
+                    android:valueFrom="-720.0"
+                    android:valueTo="720.0"
+                    app:thumbRadius="6dp"
+                    app:trackHeight="2dp" />
+
+                <TextView
+                    android:id="@+id/btnResetLiveTime"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_chip_active"
+                    android:fontFamily="monospace"
+                    android:paddingHorizontal="7dp"
+                    android:paddingVertical="2dp"
+                    android:text="NOW"
+                    android:textColor="@color/sky_cyan"
+                    android:textSize="9.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <HorizontalScrollView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:scrollbars="none">
+
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/layerChipGroup"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    app:chipSpacingHorizontal="6dp"
+                    app:singleLine="true">
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipStars"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:checked="true"
+                        android:text="@string/filter_stars"
+                        android:textColor="@color/starlight_white"
+                        android:textSize="11sp"
+                        app:checkedIconTint="@color/sky_cyan"
+                        app:chipBackgroundColor="@color/glass_surface_elevated"
+                        app:chipMinTouchTargetSize="32dp"
+                        app:chipStrokeColor="@color/glass_border" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipConstellations"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:checked="true"
+                        android:text="@string/filter_constellations"
+                        android:textColor="@color/starlight_white"
+                        android:textSize="11sp"
+                        app:checkedIconTint="@color/sky_cyan"
+                        app:chipBackgroundColor="@color/glass_surface_elevated"
+                        app:chipMinTouchTargetSize="32dp"
+                        app:chipStrokeColor="@color/glass_border" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipPlanets"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:checked="true"
+                        android:text="Planets"
+                        android:textColor="@color/starlight_white"
+                        android:textSize="11sp"
+                        app:checkedIconTint="@color/navic_amber"
+                        app:chipBackgroundColor="@color/glass_surface_elevated"
+                        app:chipMinTouchTargetSize="32dp"
+                        app:chipStrokeColor="@color/glass_border" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipSatellites"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:checked="true"
+                        android:text="@string/filter_satellites"
+                        android:textColor="@color/starlight_white"
+                        android:textSize="11sp"
+                        app:checkedIconTint="@color/orbital_emerald"
+                        app:chipBackgroundColor="@color/glass_surface_elevated"
+                        app:chipMinTouchTargetSize="32dp"
+                        app:chipStrokeColor="@color/glass_border" />
+                </com.google.android.material.chip.ChipGroup>
+            </HorizontalScrollView>
+        </LinearLayout>
+
+        <!-- Permission Prompt Card (hidden once granted) -->
+        <LinearLayout
+            android:id="@+id/permissionCard"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="14dp"
+            android:background="@drawable/bg_dark_glass"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="20dp"
+            android:visibility="gone"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="@string/hud_permission_needed"
+                android:textColor="@color/starlight_white"
+                android:textSize="14sp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnGrantPermissions"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:text="@string/action_grant_permissions" />
+        </LinearLayout>
+
+    </androidx.constraintlayout.widget.ConstraintLayout>
+
+</androidx.constraintlayout.widget.ConstraintLayout>

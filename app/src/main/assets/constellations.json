@@ -1,0 +1,150 @@
+[
+  {
+    "id": "const_orion",
+    "name": "Orion",
+    "abbreviation": "Ori",
+    "raHours": 5.5,
+    "decDeg": 5.0,
+    "magnitude": 0.13,
+    "mythology": "The Hunter of Greek mythology, prominent along the celestial equator and recognizable by the three-star Belt.",
+    "nodes": [
+      { "id": "betelgeuse", "raHours": 5.9195, "decDeg": 7.4071 },
+      { "id": "bellatrix", "raHours": 5.4189, "decDeg": 6.3497 },
+      { "id": "alnitak", "raHours": 5.6793, "decDeg": -1.9426 },
+      { "id": "alnilam", "raHours": 5.6036, "decDeg": -1.2019 },
+      { "id": "mintaka", "raHours": 5.5334, "decDeg": -0.2991 },
+      { "id": "saiph", "raHours": 5.7959, "decDeg": -9.6696 },
+      { "id": "rigel", "raHours": 5.2423, "decDeg": -8.2016 }
+    ],
+    "edges": [
+      ["betelgeuse", "bellatrix"],
+      ["betelgeuse", "alnitak"],
+      ["bellatrix", "mintaka"],
+      ["alnitak", "alnilam"],
+      ["alnilam", "mintaka"],
+      ["alnitak", "saiph"],
+      ["mintaka", "rigel"],
+      ["saiph", "rigel"]
+    ]
+  },
+  {
+    "id": "const_ursa_major",
+    "name": "Ursa Major",
+    "abbreviation": "UMa",
+    "raHours": 11.3,
+    "decDeg": 55.0,
+    "magnitude": 1.79,
+    "mythology": "The Great Bear, known in Indian astronomy as Saptarishi (Seven Sages) and containing the Big Dipper asterism.",
+    "nodes": [
+      { "id": "dubhe", "raHours": 11.0621, "decDeg": 61.7510 },
+      { "id": "merak", "raHours": 11.0307, "decDeg": 56.3824 },
+      { "id": "phecda", "raHours": 11.8972, "decDeg": 53.6948 },
+      { "id": "megrez", "raHours": 12.2570, "decDeg": 57.0326 },
+      { "id": "alioth", "raHours": 12.9005, "decDeg": 55.9598 },
+      { "id": "mizar", "raHours": 13.3988, "decDeg": 54.9254 },
+      { "id": "alkaid", "raHours": 13.7923, "decDeg": 49.3133 }
+    ],
+    "edges": [
+      ["dubhe", "merak"],
+      ["merak", "phecda"],
+      ["phecda", "megrez"],
+      ["megrez", "dubhe"],
+      ["megrez", "alioth"],
+      ["alioth", "mizar"],
+      ["mizar", "alkaid"]
+    ]
+  },
+  {
+    "id": "const_cassiopeia",
+    "name": "Cassiopeia",
+    "abbreviation": "Cas",
+    "raHours": 1.0,
+    "decDeg": 60.0,
+    "magnitude": 2.23,
+    "mythology": "Northern circumpolar constellation forming a distinctive W or M asterism opposite the Big Dipper across Polaris.",
+    "nodes": [
+      { "id": "caph", "raHours": 0.1529, "decDeg": 59.1498 },
+      { "id": "schedar", "raHours": 0.6751, "decDeg": 56.5373 },
+      { "id": "gamma_cas", "raHours": 0.9451, "decDeg": 60.7167 },
+      { "id": "ruchbah", "raHours": 1.4303, "decDeg": 60.2353 },
+      { "id": "segin", "raHours": 1.9066, "decDeg": 63.6701 }
+    ],
+    "edges": [
+      ["caph", "schedar"],
+      ["schedar", "gamma_cas"],
+      ["gamma_cas", "ruchbah"],
+      ["ruchbah", "segin"]
+    ]
+  },
+  {
+    "id": "const_cygnus",
+    "name": "Cygnus",
+    "abbreviation": "Cyg",
+    "raHours": 20.6,
+    "decDeg": 40.0,
+    "magnitude": 1.25,
+    "mythology": "The Swan flying along the Milky Way, also known as the Northern Cross.",
+    "nodes": [
+      { "id": "deneb", "raHours": 20.6905, "decDeg": 45.2803 },
+      { "id": "sadr", "raHours": 20.3705, "decDeg": 40.2567 },
+      { "id": "albireo", "raHours": 19.5122, "decDeg": 27.9597 },
+      { "id": "gienah", "raHours": 20.7702, "decDeg": 33.9703 },
+      { "id": "delta_cyg", "raHours": 19.7496, "decDeg": 45.1308 }
+    ],
+    "edges": [
+      ["deneb", "sadr"],
+      ["sadr", "albireo"],
+      ["gienah", "sadr"],
+      ["sadr", "delta_cyg"]
+    ]
+  },
+  {
+    "id": "const_scorpius",
+    "name": "Scorpius",
+    "abbreviation": "Sco",
+    "raHours": 16.9,
+    "decDeg": -30.0,
+    "magnitude": 0.96,
+    "mythology": "Zodiac constellation dominated by the red supergiant Antares and a curving stinger tail.",
+    "nodes": [
+      { "id": "graffias", "raHours": 16.0906, "decDeg": -19.8054 },
+      { "id": "dschubba", "raHours": 16.0056, "decDeg": -22.6217 },
+      { "id": "antares", "raHours": 16.4901, "decDeg": -26.4320 },
+      { "id": "epsilon_sco", "raHours": 16.8361, "decDeg": -34.2932 },
+      { "id": "sargas", "raHours": 17.6219, "decDeg": -42.9978 },
+      { "id": "shaula", "raHours": 17.5601, "decDeg": -37.1038 }
+    ],
+    "edges": [
+      ["graffias", "dschubba"],
+      ["dschubba", "antares"],
+      ["antares", "epsilon_sco"],
+      ["epsilon_sco", "sargas"],
+      ["sargas", "shaula"]
+    ]
+  },
+  {
+    "id": "const_leo",
+    "name": "Leo",
+    "abbreviation": "Leo",
+    "raHours": 10.6,
+    "decDeg": 15.0,
+    "magnitude": 1.35,
+    "mythology": "Zodiac constellation of the Lion, marked by the backward question-mark Sickle and Denebola.",
+    "nodes": [
+      { "id": "regulus", "raHours": 10.1395, "decDeg": 11.9672 },
+      { "id": "algieba", "raHours": 10.3329, "decDeg": 19.8415 },
+      { "id": "adhafera", "raHours": 10.2782, "decDeg": 23.4173 },
+      { "id": "rasalas", "raHours": 9.8794, "decDeg": 26.0069 },
+      { "id": "zosma", "raHours": 11.2351, "decDeg": 20.5237 },
+      { "id": "denebola", "raHours": 11.8177, "decDeg": 14.5721 }
+    ],
+    "edges": [
+      ["regulus", "algieba"],
+      ["algieba", "adhafera"],
+      ["adhafera", "rasalas"],
+      ["algieba", "zosma"],
+      ["zosma", "denebola"],
+      ["regulus", "denebola"]
+    ]
+  }
+]

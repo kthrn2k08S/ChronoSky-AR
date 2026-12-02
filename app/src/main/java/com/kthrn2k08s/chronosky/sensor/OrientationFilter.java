@@ -1,0 +1,153 @@
+package com.kthrn2k08s.chronosky.sensor;
+
+import android.content.Context;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+
+import androidx.annotation.NonNull;
+
+/**
+ * Hardware orientation sensor fusion with smooth exponential low-pass filtering
+ * over rotation vectors so AR celestial projections remain steady without jitter.
+ */
+public class OrientationFilter implements SensorEventListener {
+
+    public interface Listener {
+        void onOrientationUpdated(float[] rotationMatrix9, float azimuthDeg, float pitchDeg);
+    }
+
+    private static final float SMOOTHING_ALPHA = 0.18f;
+
+    private final SensorManager sensorManager;
+    private final Sensor rotationVectorSensor;
+    private final Sensor accelerometerSensor;
+    private final Sensor magneticSensor;
+
+    private final float[] rawRotationMatrix = new float[9];
+    private final float[] smoothedRotationMatrix = new float[9];
+    private final float[] orientationAngles = new float[3];
+    private final float[] accelData = new float[3];
+    private final float[] magData = new float[3];
+
+    private boolean hasAccel = false;
+    private boolean hasMag = false;
+    private boolean initialized = false;
+    private Listener listener;
+
+    public OrientationFilter(@NonNull Context context) {
+        this.sensorManager = (SensorManager) context.getApplicationContext()
+                .getSystemService(Context.SENSOR_SERVICE);
+        if (sensorManager != null) {
+            this.rotationVectorSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
+            this.accelerometerSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+            this.magneticSensor = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD);
+        } else {
+            this.rotationVectorSensor = null;
+            this.accelerometerSensor = null;
+            this.magneticSensor = null;
+        }
+    }
+
+    public void start(@NonNull Listener listener) {
+        this.listener = listener;
+        if (sensorManager == null) {
+            return;
+        }
+        if (rotationVectorSensor != null) {
+            sensorManager.registerListener(this, rotationVectorSensor, SensorManager.SENSOR_DELAY_GAME);
+        } else {
+            if (accelerometerSensor != null) {
+                sensorManager.registerListener(this, accelerometerSensor, SensorManager.SENSOR_DELAY_GAME);
+            }
+            if (magneticSensor != null) {
+                sensorManager.registerListener(this, magneticSensor, SensorManager.SENSOR_DELAY_GAME);
+            }
+        }
+    }
+
+    public void stop() {
+        if (sensorManager != null) {
+            sensorManager.unregisterListener(this);
+        }
+        listener = null;
+        initialized = false;
+    }
+
+    @Override
+    public void onSensorChanged(SensorEvent event) {
+        if (listener == null) {
+            return;
+        }
+
+        if (event.sensor.getType() == Sensor.TYPE_ROTATION_VECTOR) {
+            SensorManager.getRotationMatrixFromVector(rawRotationMatrix, event.values);
+            applyLowPassAndDispatch();
+        } else if (event.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
+            System.arraycopy(event.values, 0, accelData, 0, 3);
+            hasAccel = true;
+            if (hasMag && SensorManager.getRotationMatrix(rawRotationMatrix, null, accelData, magData)) {
+                applyLowPassAndDispatch();
+            }
+        } else if (event.sensor.getType() == Sensor.TYPE_MAGNETIC_FIELD) {
+            System.arraycopy(event.values, 0, magData, 0, 3);
+            hasMag = true;
+            if (hasAccel && SensorManager.getRotationMatrix(rawRotationMatrix, null, accelData, magData)) {
+                applyLowPassAndDispatch();
+            }
+        }
+    }
+
+    @Override
+    public void onAccuracyChanged(Sensor sensor, int accuracy) {
+        // No-op
+    }
+
+    private void applyLowPassAndDispatch() {
+        if (!initialized) {
+            System.arraycopy(rawRotationMatrix, 0, smoothedRotationMatrix, 0, 9);
+            initialized = true;
+        } else {
+            for (int i = 0; i < 9; i++) {
+                smoothedRotationMatrix[i] += SMOOTHING_ALPHA * (rawRotationMatrix[i] - smoothedRotationMatrix[i]);
+            }
+            reorthonormalize3x3(smoothedRotationMatrix);
+        }
+
+        SensorManager.getOrientation(smoothedRotationMatrix, orientationAngles);
+        float azimuthDeg = (float) ((Math.toDegrees(orientationAngles[0]) + 360.0) % 360.0);
+        // Rear camera elevation: when phone is held upright looking at horizon, pitch is ~ -90 deg
+        float pitchDeg = (float) Math.toDegrees(-orientationAngles[1]) - 90f;
+
+        listener.onOrientationUpdated(smoothedRotationMatrix, azimuthDeg, pitchDeg);
+    }
+
+    /**
+     * Keeps the smoothed 3x3 rotation matrix orthonormal via Gram-Schmidt on rows.
+     */
+    private static void reorthonormalize3x3(float[] m) {
+        // Row 0
+        float norm0 = (float) Math.sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
+        if (norm0 > 1e-5f) {
+            m[0] /= norm0;
+            m[1] /= norm0;
+            m[2] /= norm0;
+        }
+        // Row 1 orthogonal to Row 0
+        float dot01 = m[0] * m[3] + m[1] * m[4] + m[2] * m[5];
+        m[3] -= dot01 * m[0];
+        m[4] -= dot01 * m[1];
+        m[5] -= dot01 * m[2];
+        float norm1 = (float) Math.sqrt(m[3] * m[3] + m[4] * m[4] + m[5] * m[5]);
+        if (norm1 > 1e-5f) {
+            m[3] /= norm1;
+            m[4] /= norm1;
+            m[5] /= norm1;
+        }
+        // Row 2 = Row 0 x Row 1
+        m[6] = m[1] * m[5] - m[2] * m[4];
+        m[7] = m[2] * m[3] - m[0] * m[5];
+        m[8] = m[0] * m[4] - m[1] * m[3];
+    }
+}

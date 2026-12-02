@@ -1,0 +1,633 @@
+package com.kthrn2k08s.chronosky;
+
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.View;
+import android.widget.ImageButton;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import androidx.activity.EdgeToEdge;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.NonNull;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.camera.core.CameraSelector;
+import androidx.camera.core.ImageAnalysis;
+import androidx.camera.core.Preview;
+import androidx.camera.lifecycle.ProcessCameraProvider;
+import androidx.camera.view.PreviewView;
+import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.chip.Chip;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.slider.Slider;
+import com.google.common.util.concurrent.ListenableFuture;
+import com.kthrn2k08s.chronosky.domain.CelestialBody;
+import com.kthrn2k08s.chronosky.domain.CelestialFactory;
+import com.kthrn2k08s.chronosky.location.GnssFix;
+import com.kthrn2k08s.chronosky.location.GnssTelemetry;
+import com.kthrn2k08s.chronosky.location.LocationStrategy;
+import com.kthrn2k08s.chronosky.location.NavicPriorityStrategy;
+import com.kthrn2k08s.chronosky.math.AstronomicalConverter;
+import com.kthrn2k08s.chronosky.sensor.CameraBrightSpotAnalyzer;
+import com.kthrn2k08s.chronosky.sensor.OrientationFilter;
+import com.kthrn2k08s.chronosky.ui.CelestialDetailBottomSheet;
+import com.kthrn2k08s.chronosky.ui.QuickSearchBottomSheet;
+import com.kthrn2k08s.chronosky.ui.SkyOverlayView;
+
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public class MainActivity extends AppCompatActivity {
+
+    private static final long PROPAGATION_INTERVAL_MS = 1000L;
+
+    private static final String STATE_VISIBLE_ONLY = "state_visible_only";
+    private static final String STATE_RED_LIGHT = "state_red_light";
+    private static final String STATE_HUD_VISIBLE = "state_hud_visible";
+    private static final String STATE_TIME_OFFSET = "state_time_offset";
+    private static final String STATE_GUIDED_ID = "state_guided_id";
+
+    private PreviewView cameraPreviewView;
+    private View redLightTintOverlay;
+    private SkyOverlayView skyOverlayView;
+    private View gnssStatusPill;
+    private View viewGnssDot;
+    private View modeToggleTrack;
+    private View bottomHud;
+    private LinearLayout autoLockCard;
+    private LinearLayout permissionCard;
+
+    private TextView tvNavicBadge;
+    private TextView tvCompassTelemetry;
+    private TextView tvTimeOffset;
+    private TextView tvAutoLockTitle;
+    private TextView tvAutoLockMeta;
+    private TextView tabVisibleOnly;
+    private TextView tabAllSkyXray;
+    private ImageButton btnQuickSearch;
+    private ImageButton btnRedLightToggle;
+
+    private Chip chipStars;
+    private Chip chipConstellations;
+    private Chip chipPlanets;
+    private Chip chipSatellites;
+    private Slider timeTravelSlider;
+
+    private LocationStrategy locationStrategy;
+    private OrientationFilter orientationFilter;
+    private CameraBrightSpotAnalyzer brightSpotAnalyzer;
+    private final ExecutorService backgroundExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService analysisExecutor = Executors.newSingleThreadExecutor();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+    private List<CelestialBody> catalog = Collections.emptyList();
+    private GnssFix latestFix;
+    private GnssTelemetry latestTelemetry;
+    private String activeFallbackAgent = "GPS";
+    private CelestialBody currentLockedBody;
+    private String pendingGuidedTargetId;
+
+    private float latestAzimuthDeg = 0f;
+    private float latestElevationDeg = 0f;
+    private boolean hasOrientationReadout = false;
+
+    private long timeOffsetMillis = 0L;
+    private boolean visibleOnlyMode = false;
+    private boolean redLightMode = false;
+    private boolean hudVisible = true;
+    private boolean sensorsActive = false;
+
+    private final Runnable propagationTicker = new Runnable() {
+        @Override
+        public void run() {
+            propagateCatalog();
+            mainHandler.postDelayed(this, PROPAGATION_INTERVAL_MS);
+        }
+    };
+
+    private final ActivityResultLauncher<String[]> permissionLauncher =
+            registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), result -> {
+                if (hasRequiredPermissions()) {
+                    permissionCard.setVisibility(View.GONE);
+                    startCameraAndSensors();
+                } else {
+                    permissionCard.setVisibility(View.VISIBLE);
+                }
+            });
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        EdgeToEdge.enable(this);
+        setContentView(R.layout.activity_main);
+
+        bindViews();
+        applyWindowInsets();
+
+        locationStrategy = new NavicPriorityStrategy(this);
+        orientationFilter = new OrientationFilter(this);
+        brightSpotAnalyzer = new CameraBrightSpotAnalyzer(points -> skyOverlayView.setBrightSpots(points));
+
+        if (savedInstanceState != null) {
+            restoreUiState(savedInstanceState);
+        }
+
+        loadLocalCatalogs();
+        setupInteractions();
+        applyAllUiStates();
+
+        if (hasRequiredPermissions()) {
+            startCameraAndSensors();
+        } else {
+            permissionCard.setVisibility(View.VISIBLE);
+            requestRequiredPermissions();
+        }
+    }
+
+    private void bindViews() {
+        cameraPreviewView = findViewById(R.id.cameraPreviewView);
+        redLightTintOverlay = findViewById(R.id.redLightTintOverlay);
+        skyOverlayView = findViewById(R.id.skyOverlayView);
+        gnssStatusPill = findViewById(R.id.gnssStatusPill);
+        viewGnssDot = findViewById(R.id.viewGnssDot);
+        modeToggleTrack = findViewById(R.id.modeToggleTrack);
+        bottomHud = findViewById(R.id.bottomHud);
+        autoLockCard = findViewById(R.id.autoLockCard);
+        permissionCard = findViewById(R.id.permissionCard);
+
+        tvNavicBadge = findViewById(R.id.tvNavicBadge);
+        tvCompassTelemetry = findViewById(R.id.tvCompassTelemetry);
+        tvTimeOffset = findViewById(R.id.tvTimeOffset);
+        tvAutoLockTitle = findViewById(R.id.tvAutoLockTitle);
+        tvAutoLockMeta = findViewById(R.id.tvAutoLockMeta);
+        tabVisibleOnly = findViewById(R.id.tabVisibleOnly);
+        tabAllSkyXray = findViewById(R.id.tabAllSkyXray);
+        btnQuickSearch = findViewById(R.id.btnQuickSearch);
+        btnRedLightToggle = findViewById(R.id.btnRedLightToggle);
+
+        chipStars = findViewById(R.id.chipStars);
+        chipConstellations = findViewById(R.id.chipConstellations);
+        chipPlanets = findViewById(R.id.chipPlanets);
+        chipSatellites = findViewById(R.id.chipSatellites);
+        timeTravelSlider = findViewById(R.id.timeTravelSlider);
+
+        MaterialButton btnGrant = findViewById(R.id.btnGrantPermissions);
+        btnGrant.setOnClickListener(v -> requestRequiredPermissions());
+    }
+
+    private void applyWindowInsets() {
+        View rootLayout = findViewById(R.id.main);
+        View hudContainer = findViewById(R.id.hudOverlayContainer);
+        float density = getResources().getDisplayMetrics().density;
+        int padH = Math.round(14f * density);
+        int padTop = Math.round(10f * density);
+        int padBottom = Math.round(10f * density);
+
+        ViewCompat.setOnApplyWindowInsetsListener(rootLayout, (v, insets) -> {
+            Insets safeArea = insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+            );
+            hudContainer.setPadding(
+                    safeArea.left + padH,
+                    safeArea.top + padTop,
+                    safeArea.right + padH,
+                    safeArea.bottom + padBottom
+            );
+            return insets;
+        });
+        ViewCompat.requestApplyInsets(rootLayout);
+    }
+
+    private void setupInteractions() {
+        skyOverlayView.setOnCelestialBodyClickListener(this::openCelestialDetailSheet);
+        skyOverlayView.setOnEmptySpaceTapListener(this::toggleHudVisibility);
+
+        skyOverlayView.setOnCrosshairLockListener(lockedBody -> {
+            currentLockedBody = lockedBody;
+            if (lockedBody == null || !hudVisible) {
+                autoLockCard.setVisibility(View.GONE);
+            } else {
+                autoLockCard.setVisibility(View.VISIBLE);
+                tvAutoLockTitle.setText(lockedBody.getName() + "  [" + lockedBody.getBodyType().name() + "]");
+                String horizonNote = lockedBody.isVisibleAboveHorizon() ? "" : " • Below Horizon";
+                tvAutoLockMeta.setText(String.format(
+                        Locale.US,
+                        "AZ %.1f° • EL %.1f° • MAG %.1f%s",
+                        lockedBody.getAzimuthDeg(),
+                        lockedBody.getElevationDeg(),
+                        lockedBody.getMagnitude(),
+                        horizonNote
+                ));
+            }
+        });
+
+        autoLockCard.setOnClickListener(v -> {
+            if (currentLockedBody != null) {
+                openCelestialDetailSheet(currentLockedBody);
+            }
+        });
+
+        // Thumb-Zone Mode Switcher: Visible Only vs All-Sky X-Ray
+        tabVisibleOnly.setOnClickListener(v -> selectMode(true));
+        tabAllSkyXray.setOnClickListener(v -> selectMode(false));
+
+        // Quick Search Modal
+        btnQuickSearch.setOnClickListener(v -> {
+            QuickSearchBottomSheet searchSheet = new QuickSearchBottomSheet();
+            searchSheet.setCatalog(catalog);
+            searchSheet.setOnTargetSelectedListener(selected -> {
+                skyOverlayView.setGuidedTarget(selected);
+                openCelestialDetailSheet(selected);
+            });
+            searchSheet.show(getSupportFragmentManager(), "quick_search");
+        });
+
+        // Tap-to-view GNSS & Coordinate Details Dialog
+        gnssStatusPill.setOnClickListener(v -> showGnssDetailsDialog());
+
+        // Astronomer Red-Light Toggle
+        btnRedLightToggle.setOnClickListener(v -> {
+            redLightMode = !redLightMode;
+            applyRedLightState();
+        });
+
+        // Time Travel Scrubber (-12h to +12h)
+        timeTravelSlider.addOnChangeListener((slider, value, fromUser) -> {
+            int offsetMinutes = Math.round(value);
+            timeOffsetMillis = offsetMinutes * 60_000L;
+            updateTimeOffsetLabel(offsetMinutes);
+            propagateCatalog();
+        });
+
+        findViewById(R.id.btnResetLiveTime).setOnClickListener(v -> timeTravelSlider.setValue(0f));
+
+        View.OnClickListener filterListener = v -> skyOverlayView.setLayerVisibility(
+                chipStars.isChecked(),
+                chipConstellations.isChecked(),
+                chipPlanets.isChecked(),
+                chipSatellites.isChecked()
+        );
+        chipStars.setOnClickListener(filterListener);
+        chipConstellations.setOnClickListener(filterListener);
+        chipPlanets.setOnClickListener(filterListener);
+        chipSatellites.setOnClickListener(filterListener);
+    }
+
+    private void selectMode(boolean visibleOnly) {
+        if (this.visibleOnlyMode == visibleOnly) {
+            return;
+        }
+        this.visibleOnlyMode = visibleOnly;
+        skyOverlayView.setVisibleOnlyMode(visibleOnly);
+        brightSpotAnalyzer.setEnabled(visibleOnly);
+        applyModeToggleStyling();
+    }
+
+    private void toggleHudVisibility() {
+        hudVisible = !hudVisible;
+        setHudControlsVisibility(hudVisible ? View.VISIBLE : View.GONE);
+        if (!hudVisible) {
+            autoLockCard.setVisibility(View.GONE);
+        } else if (currentLockedBody != null) {
+            autoLockCard.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void setHudControlsVisibility(int visibility) {
+        gnssStatusPill.setVisibility(visibility);
+        btnQuickSearch.setVisibility(visibility);
+        btnRedLightToggle.setVisibility(visibility);
+        modeToggleTrack.setVisibility(visibility);
+        bottomHud.setVisibility(visibility);
+    }
+
+    private void applyRedLightState() {
+        skyOverlayView.setRedLightMode(redLightMode);
+        redLightTintOverlay.setVisibility(redLightMode ? View.VISIBLE : View.GONE);
+        btnRedLightToggle.setAlpha(redLightMode ? 1.0f : 0.78f);
+        int textAccent = redLightMode ? Color.rgb(252, 165, 165) : Color.rgb(248, 250, 252);
+        tvCompassTelemetry.setTextColor(textAccent);
+    }
+
+    private void applyModeToggleStyling() {
+        int activeNavy = Color.rgb(6, 11, 25);
+        int inactiveMuted = Color.rgb(148, 163, 184);
+
+        if (visibleOnlyMode) {
+            tabVisibleOnly.setBackgroundResource(R.drawable.bg_mode_tab_active);
+            tabVisibleOnly.setTextColor(activeNavy);
+            tabVisibleOnly.setTypeface(null, Typeface.BOLD);
+
+            tabAllSkyXray.setBackground(null);
+            tabAllSkyXray.setTextColor(inactiveMuted);
+            tabAllSkyXray.setTypeface(null, Typeface.NORMAL);
+        } else {
+            tabVisibleOnly.setBackground(null);
+            tabVisibleOnly.setTextColor(inactiveMuted);
+            tabVisibleOnly.setTypeface(null, Typeface.NORMAL);
+
+            tabAllSkyXray.setBackgroundResource(R.drawable.bg_mode_tab_active);
+            tabAllSkyXray.setTextColor(activeNavy);
+            tabAllSkyXray.setTypeface(null, Typeface.BOLD);
+        }
+    }
+
+    private void applyAllUiStates() {
+        skyOverlayView.setVisibleOnlyMode(visibleOnlyMode);
+        brightSpotAnalyzer.setEnabled(visibleOnlyMode);
+        applyModeToggleStyling();
+        applyRedLightState();
+        int offsetMins = (int) (timeOffsetMillis / 60_000L);
+        timeTravelSlider.setValue(Math.max(-720f, Math.min(720f, offsetMins)));
+        updateTimeOffsetLabel(offsetMins);
+        setHudControlsVisibility(hudVisible ? View.VISIBLE : View.GONE);
+    }
+
+    private void updateTimeOffsetLabel(int offsetMinutes) {
+        if (offsetMinutes == 0) {
+            tvTimeOffset.setText("LIVE");
+        } else {
+            int absMins = Math.abs(offsetMinutes);
+            int hrs = absMins / 60;
+            int mins = absMins % 60;
+            String sign = offsetMinutes > 0 ? "+" : "-";
+            tvTimeOffset.setText(String.format(Locale.US, "%s%dh%02dm", sign, hrs, mins));
+        }
+    }
+
+    private void restoreUiState(@NonNull Bundle state) {
+        visibleOnlyMode = state.getBoolean(STATE_VISIBLE_ONLY, false);
+        redLightMode = state.getBoolean(STATE_RED_LIGHT, false);
+        hudVisible = state.getBoolean(STATE_HUD_VISIBLE, true);
+        timeOffsetMillis = state.getLong(STATE_TIME_OFFSET, 0L);
+        pendingGuidedTargetId = state.getString(STATE_GUIDED_ID, null);
+    }
+
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putBoolean(STATE_VISIBLE_ONLY, visibleOnlyMode);
+        outState.putBoolean(STATE_RED_LIGHT, redLightMode);
+        outState.putBoolean(STATE_HUD_VISIBLE, hudVisible);
+        outState.putLong(STATE_TIME_OFFSET, timeOffsetMillis);
+        CelestialBody guided = skyOverlayView.getGuidedTarget();
+        outState.putString(STATE_GUIDED_ID, guided != null ? guided.getId() : null);
+    }
+
+    private void openCelestialDetailSheet(@NonNull CelestialBody body) {
+        boolean isGuided = skyOverlayView.getGuidedTarget() == body;
+        CelestialDetailBottomSheet sheet = CelestialDetailBottomSheet.newInstance(body, isGuided);
+        sheet.setOnGuideTargetListener((bodyId, enableGuidance) -> {
+            if (!enableGuidance) {
+                skyOverlayView.setGuidedTarget(null);
+                return;
+            }
+            for (CelestialBody candidate : catalog) {
+                if (candidate.getId().equals(bodyId)) {
+                    skyOverlayView.setGuidedTarget(candidate);
+                    break;
+                }
+            }
+        });
+        sheet.show(getSupportFragmentManager(), "celestial_detail");
+    }
+
+    private void loadLocalCatalogs() {
+        backgroundExecutor.execute(() -> {
+            try {
+                List<CelestialBody> loaded = CelestialFactory.loadAllCatalogs(getApplicationContext());
+                runOnUiThread(() -> {
+                    catalog = loaded;
+                    skyOverlayView.setCelestialBodies(catalog);
+                    if (pendingGuidedTargetId != null) {
+                        for (CelestialBody b : catalog) {
+                            if (b.getId().equals(pendingGuidedTargetId)) {
+                                skyOverlayView.setGuidedTarget(b);
+                                break;
+                            }
+                        }
+                        pendingGuidedTargetId = null;
+                    }
+                    propagateCatalog();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> tvCompassTelemetry.setText("Catalog error"));
+            }
+        });
+    }
+
+    private boolean hasRequiredPermissions() {
+        return ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+                == PackageManager.PERMISSION_GRANTED
+                && ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void requestRequiredPermissions() {
+        permissionLauncher.launch(new String[]{
+                Manifest.permission.CAMERA,
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+        });
+    }
+
+    private void startCameraAndSensors() {
+        startCameraX();
+        startSensorsIfPermitted();
+    }
+
+    private void startCameraX() {
+        ListenableFuture<ProcessCameraProvider> cameraProviderFuture =
+                ProcessCameraProvider.getInstance(this);
+
+        cameraProviderFuture.addListener(() -> {
+            try {
+                ProcessCameraProvider cameraProvider = cameraProviderFuture.get();
+                Preview preview = new Preview.Builder().build();
+                preview.setSurfaceProvider(cameraPreviewView.getSurfaceProvider());
+
+                ImageAnalysis imageAnalysis = new ImageAnalysis.Builder()
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .build();
+                imageAnalysis.setAnalyzer(analysisExecutor, brightSpotAnalyzer);
+
+                cameraProvider.unbindAll();
+                cameraProvider.bindToLifecycle(
+                        this,
+                        CameraSelector.DEFAULT_BACK_CAMERA,
+                        preview,
+                        imageAnalysis
+                );
+            } catch (ExecutionException | InterruptedException ignored) {
+            }
+        }, ContextCompat.getMainExecutor(this));
+    }
+
+    private void startSensorsIfPermitted() {
+        if (!hasRequiredPermissions() || sensorsActive) {
+            return;
+        }
+        sensorsActive = true;
+
+        locationStrategy.start(new LocationStrategy.Listener() {
+            @Override
+            public void onLocationUpdated(@NonNull GnssFix fix) {
+                latestFix = fix;
+                updateMicroTelemetry();
+                propagateCatalog();
+            }
+
+            @Override
+            public void onGnssTelemetryUpdated(@NonNull GnssTelemetry telemetry) {
+                latestTelemetry = telemetry;
+                updateNavicStatusBadge();
+            }
+
+            @Override
+            public void onProviderChanged(@NonNull String activeProviderLabel, boolean isFallback) {
+                if (isFallback) {
+                    activeFallbackAgent = activeProviderLabel.replace("Fallback: ", "").trim();
+                } else {
+                    activeFallbackAgent = "GPS";
+                }
+                updateNavicStatusBadge();
+            }
+        });
+
+        orientationFilter.start((rotationMatrix9, azimuthDeg, pitchDeg) -> {
+            skyOverlayView.updateOrientation(rotationMatrix9);
+            latestAzimuthDeg = azimuthDeg;
+            latestElevationDeg = pitchDeg;
+            hasOrientationReadout = true;
+            updateMicroTelemetry();
+        });
+
+        mainHandler.removeCallbacks(propagationTicker);
+        mainHandler.post(propagationTicker);
+    }
+
+    private void updateMicroTelemetry() {
+        if (hasOrientationReadout) {
+            String cardinal = AstronomicalConverter.azimuthToCardinal(latestAzimuthDeg);
+            tvCompassTelemetry.setText(String.format(
+                    Locale.US,
+                    "AZ %03.0f° %s • EL %+03.0f°",
+                    latestAzimuthDeg,
+                    cardinal,
+                    latestElevationDeg
+            ));
+        } else {
+            tvCompassTelemetry.setText("AZ ---° • EL ---°");
+        }
+    }
+
+    private void updateNavicStatusBadge() {
+        if (latestTelemetry == null) {
+            tvNavicBadge.setText("Searching…");
+            viewGnssDot.setBackgroundTintList(ColorStateList.valueOf(Color.rgb(245, 158, 11)));
+            return;
+        }
+
+        tvNavicBadge.setText(latestTelemetry.formatConciseBadge());
+        int dotColor = latestTelemetry.isNavicDetected()
+                ? Color.rgb(0, 229, 255)
+                : Color.rgb(245, 158, 11);
+        viewGnssDot.setBackgroundTintList(ColorStateList.valueOf(dotColor));
+    }
+
+    private void showGnssDetailsDialog() {
+        StringBuilder msg = new StringBuilder();
+        if (latestFix != null) {
+            double lat = latestFix.getLatitudeDeg();
+            double lon = latestFix.getLongitudeDeg();
+            msg.append(String.format(
+                    Locale.US,
+                    "Latitude  : %.5f° %s\nLongitude : %.5f° %s\nAltitude  : %.1f m (±%.0f m)\nProvider  : %s\n",
+                    Math.abs(lat), lat >= 0 ? "N" : "S",
+                    Math.abs(lon), lon >= 0 ? "E" : "W",
+                    latestFix.getAltitudeMeters(),
+                    latestFix.getAccuracyMeters(),
+                    latestFix.getProvider().toUpperCase(Locale.US)
+            ));
+        } else {
+            msg.append("Location  : Acquiring Fix…\nFallback  : ").append(activeFallbackAgent).append("\n");
+        }
+
+        msg.append("\nConstellations:\n");
+        if (latestTelemetry != null) {
+            msg.append(latestTelemetry.formatDetailedBreakdown());
+        } else {
+            msg.append("Scanning hardware GNSS channels…");
+        }
+
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Live GNSS & NavIC Telemetry")
+                .setMessage(msg.toString())
+                .setPositiveButton("Close", null)
+                .show();
+    }
+
+    private void propagateCatalog() {
+        if (latestFix == null || catalog.isEmpty()) {
+            return;
+        }
+        long targetUtc = System.currentTimeMillis() + timeOffsetMillis;
+        for (CelestialBody body : catalog) {
+            body.updateHorizontalCoordinates(
+                    latestFix.getLatitudeDeg(),
+                    latestFix.getLongitudeDeg(),
+                    latestFix.getAltitudeMeters(),
+                    targetUtc
+            );
+        }
+        skyOverlayView.setObserverContext(
+                latestFix.getLatitudeDeg(),
+                latestFix.getLongitudeDeg(),
+                latestFix.getAltitudeMeters(),
+                targetUtc
+        );
+        skyOverlayView.invalidate();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (hasRequiredPermissions()) {
+            startSensorsIfPermitted();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (sensorsActive) {
+            sensorsActive = false;
+            locationStrategy.stop();
+            orientationFilter.stop();
+            mainHandler.removeCallbacks(propagationTicker);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        backgroundExecutor.shutdownNow();
+        analysisExecutor.shutdownNow();
+    }
+}

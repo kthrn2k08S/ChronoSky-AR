@@ -1,0 +1,21 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <style name="Base.Theme.ChronoSkyAR" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/sky_cyan</item>
+        <item name="colorOnPrimary">@color/space_void</item>
+        <item name="colorSurface">@color/glass_surface_elevated</item>
+        <item name="colorOnSurface">@color/starlight_white</item>
+        <item name="android:windowBackground">@color/space_void</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <style name="Theme.ChronoSkyAR" parent="Base.Theme.ChronoSkyAR" />
+
+    <style name="ThemeOverlay.ChronoSkyAR.BottomSheet" parent="ThemeOverlay.Material3.BottomSheetDialog">
+        <item name="bottomSheetStyle">@style/Widget.ChronoSkyAR.BottomSheet</item>
+    </style>
+
+    <style name="Widget.ChronoSkyAR.BottomSheet" parent="Widget.Material3.BottomSheet.Modal">
+        <item name="backgroundTint">@color/glass_surface_elevated</item>
+    </style>
+</resources>

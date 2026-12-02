@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">ChronoSky AR</string>
+    <string name="hud_acquiring_gnss">Acquiring live hardware GNSS…</string>
+    <string name="hud_permission_needed">Camera &amp; Fine Location permissions are required for live AR sky tracking.</string>
+    <string name="action_grant_permissions">Grant Permissions</string>
+    <string name="filter_stars">Stars</string>
+    <string name="filter_constellations">Constellations</string>
+    <string name="filter_satellites">Satellites</string>
+</resources>

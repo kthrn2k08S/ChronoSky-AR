@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="space_void">#060913</color>
+    <color name="glass_surface">#CC0D1526</color>
+    <color name="glass_surface_elevated">#E6131E36</color>
+    <color name="glass_border">#3338BDF8</color>
+    <color name="starlight_white">#F1F5F9</color>
+    <color name="starlight_muted">#94A3B8</color>
+    <color name="sky_cyan">#38BDF8</color>
+    <color name="navic_amber">#F59E0B</color>
+    <color name="orbital_emerald">#34D399</color>
+    <color name="constellation_indigo">#818CF8</color>
+    <color name="alert_rose">#FB7185</color>
+</resources>

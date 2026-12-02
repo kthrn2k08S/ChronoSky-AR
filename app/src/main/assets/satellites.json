@@ -1,0 +1,79 @@
+[
+  {
+    "id": "sat_iss",
+    "name": "ISS (Zarya)",
+    "noradId": 25544,
+    "category": "Space Station",
+    "agency": "NASA / Roscosmos / ESA / JAXA / CSA",
+    "magnitude": -2.5,
+    "tleLine1": "1 25544U 98067A   26335.50000000  .00016717  00000-0  30124-3 0  9995",
+    "tleLine2": "2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.49815350484210",
+    "description": "The International Space Station is humanity's largest crewed orbital laboratory, circling Earth every ~92.9 minutes at ~420 km altitude."
+  },
+  {
+    "id": "sat_irnss_1i",
+    "name": "NavIC (IRNSS-1I)",
+    "noradId": 43286,
+    "category": "NavIC / IRNSS",
+    "agency": "ISRO",
+    "magnitude": 11.5,
+    "tleLine1": "1 43286U 18035A   26335.00000000 -.00000210  00000-0  00000-0 0  9991",
+    "tleLine2": "2 43286  29.0124 118.4210 0021500 182.3400  45.1200  1.00270120 31420",
+    "description": "Indian Regional Navigation Satellite System (NavIC) IGSO spacecraft orbiting at ~35,786 km altitude, providing L5 and S-band PNT over India."
+  },
+  {
+    "id": "sat_irnss_1b",
+    "name": "NavIC (IRNSS-1B)",
+    "noradId": 39635,
+    "category": "NavIC / IRNSS",
+    "agency": "ISRO",
+    "magnitude": 11.6,
+    "tleLine1": "1 39635U 14017A   26335.00000000 -.00000180  00000-0  00000-0 0  9994",
+    "tleLine2": "2 39635  28.9850 302.1850 0019200 175.8100 210.4500  1.00269840 46210",
+    "description": "ISRO NavIC inclined geosynchronous navigation satellite delivering dual-frequency timing and positioning."
+  },
+  {
+    "id": "sat_irnss_1c",
+    "name": "NavIC (IRNSS-1C)",
+    "noradId": 40269,
+    "category": "NavIC / IRNSS",
+    "agency": "ISRO",
+    "magnitude": 11.8,
+    "tleLine1": "1 40269U 14061A   26335.00000000 -.00000150  00000-0  00000-0 0  9998",
+    "tleLine2": "2 40269   4.8210  83.0000 0004500  92.1000 140.2500  1.00270500 44120",
+    "description": "Geostationary NavIC spacecraft stationed over 83° East longitude serving the Indian subcontinent."
+  },
+  {
+    "id": "sat_hst",
+    "name": "Hubble Space Telescope",
+    "noradId": 20580,
+    "category": "Observatory",
+    "agency": "NASA / ESA",
+    "magnitude": 2.1,
+    "tleLine1": "1 20580U 90037B   26335.00000000  .00001420  00000-0  68210-4 0  9992",
+    "tleLine2": "2 20580  28.4698 192.4100 0002850 241.7200 118.3500 15.09124000 98210",
+    "description": "Orbital optical/UV space observatory operating in Low Earth Orbit at ~535 km altitude since 1990."
+  },
+  {
+    "id": "sat_tiangong",
+    "name": "Tiangong (CSS)",
+    "noradId": 48274,
+    "category": "Space Station",
+    "agency": "CMSA",
+    "magnitude": -1.2,
+    "tleLine1": "1 48274U 21035A   26335.00000000  .00019200  00000-0  23410-3 0  9997",
+    "tleLine2": "2 48274  41.4745 154.8200 0005100  88.4500 271.6000 15.61205000 32140",
+    "description": "Chinese modular space station orbiting at ~390 km altitude with 41.5° orbital inclination."
+  },
+  {
+    "id": "sat_noaa19",
+    "name": "NOAA-19",
+    "noradId": 33591,
+    "category": "Weather / Polar",
+    "agency": "NOAA",
+    "magnitude": 4.2,
+    "tleLine1": "1 33591U 09005A   26335.00000000  .00000110  00000-0  84210-4 0  9993",
+    "tleLine2": "2 33591  99.1865  76.2400 0014200 195.1200 164.8800 14.12456000 91230",
+    "description": "Sun-synchronous polar-orbiting meteorological satellite at ~850 km altitude."
+  }
+]
