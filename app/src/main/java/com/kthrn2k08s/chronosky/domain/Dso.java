@@ -71,10 +71,25 @@ public class Dso extends CelestialBody {
         return sizeArcmin;
     }
 
+    public boolean isGalaxy() {
+        return "gx".equals(dsoType)
+                || "s".equals(dsoType)
+                || "e".equals(dsoType)
+                || "i".equals(dsoType)
+                || "sd".equals(dsoType);
+    }
+
     public String getHumanTypeLabel() {
         switch (dsoType) {
             case "gx":
-                return "Galaxy";
+            case "s":
+                return "Spiral Galaxy";
+            case "e":
+                return "Elliptical Galaxy";
+            case "i":
+                return "Irregular Galaxy";
+            case "sd":
+                return "Dwarf Galaxy";
             case "gc":
                 return "Globular Cluster";
             case "oc":
@@ -83,9 +98,10 @@ public class Dso extends CelestialBody {
                 return "Planetary Nebula";
             case "snr":
                 return "Supernova Remnant";
+            case "rn":
+                return "Reflection Nebula";
             case "en":
             case "sfr":
-            case "dn":
             case "bn":
                 return "Diffuse Nebula";
             default:

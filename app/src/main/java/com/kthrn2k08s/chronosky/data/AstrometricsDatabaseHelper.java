@@ -2,6 +2,7 @@ package com.kthrn2k08s.chronosky.data;
 
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 
@@ -13,6 +14,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.concurrent.ExecutorService;
 
 /**
  * Offline-first SQLite engine backed by pre-populated {@code assets/chronosky_astrometrics.db}
@@ -92,7 +94,9 @@ public final class AstrometricsDatabaseHelper {
     }
 
     private static final String ASSET_DB_NAME = "chronosky_astrometrics.db";
-    private static final String LOCAL_DB_NAME = "chronosky_astrometrics_v1.db";
+    private static final String LOCAL_DB_NAME = "chronosky_astrometrics_v3.db";
+    private static final String PREF_NAME = "chronosky_db_prefs";
+    private static final String PREF_DB_READY_KEY = "db_extracted_v3";
 
     private static volatile AstrometricsDatabaseHelper instance;
     private final Context appContext;
@@ -113,6 +117,40 @@ public final class AstrometricsDatabaseHelper {
         return instance;
     }
 
+    /**
+     * Fast-path readiness check (sub-millisecond on subsequent launches).
+     */
+    public boolean isFastPathReady() {
+        SharedPreferences prefs = appContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+        if (!prefs.getBoolean(PREF_DB_READY_KEY, false)) {
+            return false;
+        }
+        File dbFile = appContext.getDatabasePath(LOCAL_DB_NAME);
+        return dbFile.exists() && dbFile.length() > 10_000_000L;
+    }
+
+    /**
+     * Extracts and opens the pre-populated SQLite database on a background thread pool so
+     * cold launch on the main UI thread incurs zero blocking I/O.
+     */
+    public void warmupAsync(@NonNull ExecutorService executor, @Nullable Runnable onReady) {
+        if (database != null && database.isOpen()) {
+            if (onReady != null) {
+                onReady.run();
+            }
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                getDatabase();
+                if (onReady != null) {
+                    onReady.run();
+                }
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
     @NonNull
     public synchronized SQLiteDatabase getDatabase() throws IOException {
         if (database != null && database.isOpen()) {
@@ -124,8 +162,12 @@ public final class AstrometricsDatabaseHelper {
             //noinspection ResultOfMethodCallIgnored
             parent.mkdirs();
         }
-        if (!dbFile.exists() || dbFile.length() < 1024L) {
+        if (!isFastPathReady() || !dbFile.exists() || dbFile.length() < 10_000_000L) {
             copyDatabaseFromAssets(dbFile);
+            appContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(PREF_DB_READY_KEY, true)
+                    .apply();
         }
         database = SQLiteDatabase.openDatabase(
                 dbFile.getAbsolutePath(),

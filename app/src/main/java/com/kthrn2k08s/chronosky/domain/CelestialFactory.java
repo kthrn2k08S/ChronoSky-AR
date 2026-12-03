@@ -5,6 +5,8 @@ import android.content.res.AssetManager;
 import android.util.JsonReader;
 import android.util.JsonToken;
 
+import androidx.annotation.Nullable;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -36,9 +38,9 @@ public final class CelestialFactory {
 
     public static List<CelestialBody> loadAllCatalogs(Context context) throws IOException, JSONException {
         AssetManager assets = context.getAssets();
-        List<CelestialBody> catalog = new ArrayList<>(14000);
+        List<CelestialBody> catalog = new ArrayList<>(10500);
         catalog.addAll(loadConstellations(assets));
-        catalog.addAll(loadStars(assets));
+        catalog.addAll(loadStars(assets, 99.0));
         catalog.addAll(loadDsos(assets));
         catalog.addAll(loadPlanets(assets));
         catalog.addAll(loadSatellites(assets));
@@ -47,8 +49,45 @@ public final class CelestialFactory {
         return catalog;
     }
 
+    /**
+     * Tier-1 startup loader: parses only Constellations, Solar System bodies, Satellites,
+     * and bright landmark stars (mag <= 3.5) so initial AR rendering starts cleanly under 500ms.
+     */
+    public static List<CelestialBody> loadTier1LandmarkCatalog(Context context) throws IOException, JSONException {
+        AssetManager assets = context.getAssets();
+        List<CelestialBody> tier1 = new ArrayList<>(450);
+        tier1.addAll(loadConstellations(assets));
+        tier1.addAll(loadStars(assets, 3.5));
+        tier1.addAll(loadPlanets(assets));
+        tier1.addAll(loadSatellites(assets));
+        tier1.add(new Sun());
+        tier1.add(new Moon());
+        return tier1;
+    }
+
+    /**
+     * Tier-2 asynchronous loader: streams deeper catalog stars (mag > 3.5) and purified DSOs.
+     */
+    public static List<CelestialBody> loadTier2DeepCatalog(Context context) throws IOException {
+        AssetManager assets = context.getAssets();
+        List<Star> allStars = loadStars(assets, 99.0);
+        List<CelestialBody> tier2 = new ArrayList<>(allStars.size() + 300);
+        for (int i = 0; i < allStars.size(); i++) {
+            Star s = allStars.get(i);
+            if (s.getMagnitude() > 3.5) {
+                tier2.add(s);
+            }
+        }
+        tier2.addAll(loadDsos(assets));
+        return tier2;
+    }
+
     public static List<Star> loadStars(AssetManager assets) throws IOException {
-        List<Star> stars = new ArrayList<>(9500);
+        return loadStars(assets, 99.0);
+    }
+
+    public static List<Star> loadStars(AssetManager assets, double maxMagnitudeCutoff) throws IOException {
+        List<Star> stars = new ArrayList<>(maxMagnitudeCutoff <= 4.0 ? 350 : 9500);
         try (InputStream is = assets.open(STARS_ASSET);
              JsonReader reader = new JsonReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
             reader.beginArray();
@@ -118,6 +157,10 @@ public final class CelestialFactory {
                 }
                 reader.endObject();
 
+                if (magnitude > maxMagnitudeCutoff) {
+                    // stars.json is sorted ascending by magnitude, enabling early Tier-1 exit
+                    break;
+                }
                 if (description.isEmpty()) {
                     description = "Catalog star " + designation + " in " + constellation
                             + " (Spectral class " + spectralClass + ").";
@@ -134,6 +177,7 @@ public final class CelestialFactory {
     }
 
     public static List<Constellation> loadConstellations(AssetManager assets) throws IOException {
+        ConstellationArtResolver artResolver = new ConstellationArtResolver(assets);
         List<Constellation> constellations = new ArrayList<>(88);
         try (InputStream is = assets.open(CONSTELLATIONS_WESTERN_ASSET);
              JsonReader reader = new JsonReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
@@ -235,12 +279,50 @@ public final class CelestialFactory {
 
                 constellations.add(new Constellation(
                         id, name, iau, englishName, raHours, decDeg,
-                        magnitude, mythology, nodes, edges, artwork
+                        magnitude, mythology, nodes, edges,
+                        resolveConstellationArtwork(artResolver, artwork, iau, name, englishName)
                 ));
             }
             reader.endArray();
         }
         return constellations;
+    }
+
+    @Nullable
+    private static ConstellationArt resolveConstellationArtwork(
+            ConstellationArtResolver resolver,
+            @Nullable ConstellationArt rawArtwork,
+            String iau,
+            String name,
+            String englishName
+    ) {
+        if (rawArtwork == null) {
+            return null;
+        }
+        String resolvedPath = resolver.resolveAssetPath(rawArtwork.getAssetPath(), iau, name, englishName);
+        if (resolvedPath == null || resolvedPath.equals(rawArtwork.getAssetPath())) {
+            return rawArtwork;
+        }
+        return new ConstellationArt(
+                resolvedPath,
+                rawArtwork.getImageWidth(),
+                rawArtwork.getImageHeight(),
+                rawArtwork.getAnchor1(),
+                rawArtwork.getAnchor2(),
+                rawArtwork.getAnchor3()
+        );
+    }
+
+    private static boolean isPurgedUnstructuredDso(String name, String designation, String dsoType) {
+        if ("dn".equalsIgnoreCase(dsoType)) {
+            return true;
+        }
+        String upperName = name != null ? name.toUpperCase(java.util.Locale.US) : "";
+        String upperDesig = designation != null ? designation.toUpperCase(java.util.Locale.US) : "";
+        return upperName.startsWith("LDN") || upperDesig.startsWith("LDN")
+                || upperName.startsWith("LBN") || upperDesig.startsWith("LBN")
+                || upperName.startsWith("BARNARD") || upperDesig.startsWith("BARNARD")
+                || upperName.matches("^B\\s*\\d+.*") || upperDesig.matches("^B\\s*\\d+.*");
     }
 
     private static ConstellationArt readConstellationImage(JsonReader reader) throws IOException {
@@ -371,7 +453,7 @@ public final class CelestialFactory {
                     }
                 }
                 reader.endObject();
-                if (!id.isEmpty()) {
+                if (!id.isEmpty() && !isPurgedUnstructuredDso(name, designation, dsoType)) {
                     dsos.add(new Dso(id, name, designation, dsoType, raHours, decDeg, magnitude, sizeArcmin, description));
                 }
             }

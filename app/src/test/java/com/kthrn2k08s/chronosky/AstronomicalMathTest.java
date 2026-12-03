@@ -2,6 +2,7 @@ package com.kthrn2k08s.chronosky;
 
 import com.kthrn2k08s.chronosky.domain.Constellation;
 import com.kthrn2k08s.chronosky.domain.ConstellationArt;
+import com.kthrn2k08s.chronosky.domain.ConstellationArtResolver;
 import com.kthrn2k08s.chronosky.domain.Dso;
 import com.kthrn2k08s.chronosky.domain.Moon;
 import com.kthrn2k08s.chronosky.domain.Planet;
@@ -282,20 +283,51 @@ public class AstronomicalMathTest {
             assertTrue("Deep zoom magnitude LoD should reveal more stars", deepHits > wideHits);
         }
 
-        // Section 6 wide-angle default FOV (65-75 deg) and zoom limits (15-100 deg)
-        assertTrue(SkyOverlayView.DEFAULT_VERTICAL_FOV_DEG >= 65.0 && SkyOverlayView.DEFAULT_VERTICAL_FOV_DEG <= 75.0);
-        assertEquals(15.0, SkyOverlayView.MIN_VERTICAL_FOV_DEG, 0.001);
+        // Wide-angle default FOV (70 deg), 20x magnification (3.5 deg), LoD strictness & MAX 1 cap
+        assertEquals(70.0, SkyOverlayView.DEFAULT_VERTICAL_FOV_DEG, 0.001);
+        assertEquals(3.5, SkyOverlayView.MIN_VERTICAL_FOV_DEG, 0.001);
         assertEquals(100.0, SkyOverlayView.MAX_VERTICAL_FOV_DEG, 0.001);
-        assertTrue(SkyOverlayView.computeMaxVisibleMagnitude(15.0) >= 11.5);
-        assertTrue(SkyOverlayView.computeMaxVisibleMagnitude(100.0) < SkyOverlayView.computeMaxVisibleMagnitude(70.0));
+        assertEquals(1, SkyOverlayView.MAX_ACTIVE_CONSTELLATIONS);
+        assertEquals(20.0, SkyOverlayView.computeZoomFactor(3.5), 0.05);
+        assertEquals(2.5, SkyOverlayView.computeMaxVisibleMagnitude(70.0), 0.001);
+        assertTrue(SkyOverlayView.computeMaxVisibleMagnitude(3.5) >= 12.0);
+        assertTrue(SkyOverlayView.computeMaxVisibleMagnitude(40.0) > SkyOverlayView.computeMaxVisibleMagnitude(70.0));
 
-        // Bundled Stellarium Western .fab datasets & pre-populated SQLite DB verification
+        // Bundled Stellarium Western .fab datasets (88/88 art parity) & pre-populated SQLite DB verification
         File assetDir = quadtreeFile.getParentFile();
         assertEquals(88, countNonEmptyLines(new File(assetDir, "constellationship.fab")));
-        assertEquals(85, countNonEmptyLines(new File(assetDir, "constellationsart.fab")));
+        assertEquals(88, countNonEmptyLines(new File(assetDir, "constellationsart.fab")));
         assertTrue(countNonEmptyLines(new File(assetDir, "star_names.fab")) >= 600);
         File dbFile = new File(assetDir, "chronosky_astrometrics.db");
         assertTrue("Pre-populated SQLite DB must exist", dbFile.exists() && dbFile.length() > 10_000_000L);
+
+        // Universal ConstellationArtResolver mapping verification
+        assertEquals("argonavis", ConstellationArtResolver.resolveCanonicalStem("Pup"));
+        assertEquals("argonavis", ConstellationArtResolver.resolveCanonicalStem("Puppis"));
+        assertEquals("argonavis", ConstellationArtResolver.resolveCanonicalStem("Vela"));
+        assertEquals("ophiuchus", ConstellationArtResolver.resolveCanonicalStem("Ser"));
+        assertEquals("ophiuchus", ConstellationArtResolver.resolveCanonicalStem("Serpens"));
+        assertEquals("horlogium", ConstellationArtResolver.resolveCanonicalStem("Horologium"));
+        assertEquals("canesvenatici", ConstellationArtResolver.resolveCanonicalStem("Canes Venatici"));
+
+        // DSO Galaxy classification & catalog purity (0 LDN / LBN / Barnard / dn entries in dso.json)
+        Dso m31 = new Dso("dso_m31", "M31 (Andromeda Galaxy)", "NGC 224", "s", 0.712, 41.27, 3.4, 178.0, "Andromeda");
+        assertTrue(m31.isGalaxy());
+        String dsoText = readAllText(new File(assetDir, "dso.json"));
+        assertFalse("Purged LDN must not exist in dso.json", dsoText.contains("\"LDN"));
+        assertFalse("Purged LBN must not exist in dso.json", dsoText.contains("\"LBN"));
+        assertFalse("Purged dark nebula type dn must not exist in dso.json", dsoText.contains("\"dsoType\":\"dn\""));
+    }
+
+    private static String readAllText(File file) throws Exception {
+        StringBuilder sb = new StringBuilder();
+        try (BufferedReader br = new BufferedReader(new FileReader(file))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                sb.append(line);
+            }
+        }
+        return sb.toString();
     }
 
     private static int countNonEmptyLines(File file) throws Exception {

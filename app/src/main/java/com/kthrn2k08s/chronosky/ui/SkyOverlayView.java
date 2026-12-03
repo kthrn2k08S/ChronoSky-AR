@@ -122,9 +122,10 @@ public class SkyOverlayView extends View {
     }
 
     public static final double DEFAULT_VERTICAL_FOV_DEG = 70.0;
-    public static final double MIN_VERTICAL_FOV_DEG = 15.0;
+    public static final double MIN_VERTICAL_FOV_DEG = 3.5; // 20.0x magnification relative to 70° wide FOV
     public static final double MAX_VERTICAL_FOV_DEG = 100.0;
-    private static final int MAX_ACTIVE_CONSTELLATIONS = 2;
+    public static final double WIDE_ZOOM_THRESHOLD_FOV_DEG = 65.0;
+    public static final int MAX_ACTIVE_CONSTELLATIONS = 1;
     private static final int MAX_ART_DIMENSION_PX = 512;
     private static final int MAX_QUADTREE_STARS_PER_FRAME = 9000;
     private static final String[] CARDINALS = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
@@ -425,8 +426,19 @@ public class SkyOverlayView extends View {
     }
 
     public static double computeMaxVisibleMagnitude(double fovDeg) {
-        double zoomT = Math.max(0.0, Math.min(1.0, (MAX_VERTICAL_FOV_DEG - fovDeg) / (MAX_VERTICAL_FOV_DEG - MIN_VERTICAL_FOV_DEG)));
-        return 4.8 + 7.2 * zoomT; // ~4.8 mag at 100°, ~7.3 at 70°, ~12.0 mag at 15°
+        if (fovDeg >= WIDE_ZOOM_THRESHOLD_FOV_DEG) {
+            return 2.5; // Wide zoom: primary landmark stars only
+        }
+        if (fovDeg >= 25.0) {
+            double t = (WIDE_ZOOM_THRESHOLD_FOV_DEG - fovDeg) / (WIDE_ZOOM_THRESHOLD_FOV_DEG - 25.0);
+            return 3.2 + 4.6 * t; // 3.2 -> 7.8 mag across medium zoom
+        }
+        double deepT = Math.max(0.0, Math.min(1.0, (25.0 - fovDeg) / (25.0 - MIN_VERTICAL_FOV_DEG)));
+        return 7.8 + 5.0 * deepT; // 7.8 -> 12.8 mag up to 20x telescopic zoom
+    }
+
+    public static double computeZoomFactor(double fovDeg) {
+        return DEFAULT_VERTICAL_FOV_DEG / Math.max(MIN_VERTICAL_FOV_DEG, fovDeg);
     }
 
     public void setCelestialBodies(@NonNull List<CelestialBody> bodies) {
@@ -463,6 +475,26 @@ public class SkyOverlayView extends View {
         }
         if (constellationRevealProgress.length != constellations.size()) {
             constellationRevealProgress = new float[constellations.size()];
+        }
+        invalidate();
+    }
+
+    /**
+     * Progressive Tier-2 hydration appending deeper catalog stars and purified DSOs
+     * asynchronously without disturbing already-active Tier-1 landmarks and constellations.
+     */
+    public void appendCatalogBodies(@NonNull List<CelestialBody> deepBodies) {
+        for (int i = 0; i < deepBodies.size(); i++) {
+            CelestialBody body = deepBodies.get(i);
+            if (body instanceof Star) {
+                Star s = (Star) body;
+                stars.add(s);
+                if (s.getHipId() > 0 && (s.hasProperName() || s.getMagnitude() < 3.6)) {
+                    namedStarHipSet.add(s.getHipId());
+                }
+            } else if (body instanceof Dso) {
+                dsos.add((Dso) body);
+            }
         }
         invalidate();
     }
@@ -547,6 +579,10 @@ public class SkyOverlayView extends View {
 
         applyThemePalette();
 
+        if (hasOrientation) {
+            AstronomicalConverter.cameraCenterToHorizontal(rotationMatrix, centerAzEl);
+        }
+
         if (skyDomeEnabled) {
             drawOpaqueSkyDome(canvas, width, height);
         }
@@ -563,7 +599,6 @@ public class SkyOverlayView extends View {
             return;
         }
 
-        AstronomicalConverter.cameraCenterToHorizontal(rotationMatrix, centerAzEl);
         hitTargets.clear();
         activeConstellationHits.clear();
 
@@ -586,8 +621,9 @@ public class SkyOverlayView extends View {
         double maxVisibleMag = computeMaxVisibleMagnitude(verticalFovDeg);
         if (showStars) {
             drawQuadtreeAndNamedStarfield(canvas, width, height, maxVisibleMag);
-            if (verticalFovDeg <= 72.0) {
-                drawDeepSkyObjects(canvas, width, height, maxVisibleMag + 1.4);
+            // Deep Sky Objects require medium/deep magnification (> 1.5x, FOV < 45°) to prevent wide-field clutter
+            if (verticalFovDeg < 45.0) {
+                drawDeepSkyObjects(canvas, width, height, maxVisibleMag + 1.0);
             }
         }
 
@@ -631,8 +667,8 @@ public class SkyOverlayView extends View {
     private void applyThemePalette() {
         if (redLightMode) {
             gridPaint.setColor(Color.argb(65, 220, 38, 38));
-            terrainFillPaint.setColor(0xF50B0103);
-            terrainRimPaint.setColor(Color.argb(120, 185, 28, 28));
+            terrainFillPaint.setColor(visibleOnlyMode ? 0xF5080102 : 0xBD060102);
+            terrainRimPaint.setColor(Color.argb(145, 220, 38, 38));
             eclipticPaint.setColor(Color.argb(115, 239, 68, 68));
             cardinalPaint.setColor(Color.argb(210, 239, 68, 68));
             artScreenPaint.setColorFilter(redNightColorFilter);
@@ -650,9 +686,9 @@ public class SkyOverlayView extends View {
             subLabelPaint.setColor(Color.rgb(248, 113, 113));
             badgePaint.setColor(Color.rgb(252, 165, 165));
         } else {
-            gridPaint.setColor(Color.argb(48, 148, 163, 184));
-            terrainFillPaint.setColor(0xF2030712);
-            terrainRimPaint.setColor(Color.argb(125, 96, 165, 250));
+            gridPaint.setColor(Color.argb(64, 148, 163, 184));
+            terrainFillPaint.setColor(visibleOnlyMode ? 0xF4010309 : 0xBA010207);
+            terrainRimPaint.setColor(Color.argb(145, 96, 165, 250));
             eclipticPaint.setColor(Color.argb(150, 250, 204, 21));
             cardinalPaint.setColor(Color.argb(200, 226, 232, 240));
             artScreenPaint.setColorFilter(null);
@@ -685,10 +721,10 @@ public class SkyOverlayView extends View {
                     0xFF2B080E, 0xFF170408, 0xFF0A0103
             };
         } else if (!visibleOnlyMode) {
-            // Smooth continuous all-sky X-Ray deep-space dome without a harsh two-tone horizon split
+            // Smooth deep-sky dome above 0° transitioning into a distinct darker ground tint below 0°
             colors = new int[]{
-                    0xFF02040B, 0xFF050B18, 0xFF0A162D,
-                    0xFF091326, 0xFF050B18, 0xFF02040B
+                    0xFF030714, 0xFF071128, 0xFF0E2144,
+                    0xFF02040B, 0xFF010206, 0xFF000103
             };
         } else if (sunElDeg > 3.0) {
             // Clear Rayleigh Daytime: zenith cobalt -> mid azure -> warm horizon scatter glow
@@ -797,14 +833,12 @@ public class SkyOverlayView extends View {
         }
 
         if (started) {
-            // Draw glowing mountain crest rim; in Visible Only mode also fill opaque ground mask below 0°
+            // Draw glowing horizon crest rim + darker subterranean ground fill below 0°
             canvas.drawPath(terrainPath, terrainRimPaint);
-            if (visibleOnlyMode) {
-                terrainPath.lineTo(lastX + downX * diagSpan, lastY + downY * diagSpan);
-                terrainPath.lineTo(firstX + downX * diagSpan, firstY + downY * diagSpan);
-                terrainPath.close();
-                canvas.drawPath(terrainPath, terrainFillPaint);
-            }
+            terrainPath.lineTo(lastX + downX * diagSpan, lastY + downY * diagSpan);
+            terrainPath.lineTo(firstX + downX * diagSpan, firstY + downY * diagSpan);
+            terrainPath.close();
+            canvas.drawPath(terrainPath, terrainFillPaint);
         }
     }
 
@@ -823,20 +857,48 @@ public class SkyOverlayView extends View {
 
     private void drawHorizonBandAndCardinals(Canvas canvas, int width, int height) {
         if (!skyDomeEnabled) {
-            float prevX = 0f;
-            float prevY = 0f;
-            boolean hasPrev = false;
+            float ux = rotationMatrix[6];
+            float uy = -rotationMatrix[7];
+            float upNorm = (float) Math.hypot(ux, uy);
+            float downX = upNorm > 1e-4f ? -ux / upNorm : 0f;
+            float downY = upNorm > 1e-4f ? -uy / upNorm : 1f;
+            float diagSpan = (float) Math.hypot(width, height) * 1.8f;
 
-            for (int az = 0; az <= 360; az += 10) {
-                boolean visible = AstronomicalConverter.projectHorizontalToScreen(
-                        az % 360, 0.0, rotationMatrix, width, height, verticalFovDeg, scratchXy
-                );
-                if (visible && hasPrev) {
-                    canvas.drawLine(prevX, prevY, scratchXy[0], scratchXy[1], gridPaint);
+            terrainPath.reset();
+            boolean started = false;
+            float firstX = 0f;
+            float firstY = 0f;
+            float lastX = 0f;
+            float lastY = 0f;
+
+            double centerAz = centerAzEl[0];
+            for (int offsetDeg = -110; offsetDeg <= 110; offsetDeg += 5) {
+                double az = ((centerAz + offsetDeg) % 360.0 + 360.0) % 360.0;
+                if (AstronomicalConverter.projectHorizontalToScreen(
+                        az, 0.0, rotationMatrix, width, height, verticalFovDeg, scratchXy)) {
+                    if (!started) {
+                        terrainPath.moveTo(scratchXy[0], scratchXy[1]);
+                        firstX = scratchXy[0];
+                        firstY = scratchXy[1];
+                        started = true;
+                    } else {
+                        terrainPath.lineTo(scratchXy[0], scratchXy[1]);
+                    }
+                    lastX = scratchXy[0];
+                    lastY = scratchXy[1];
                 }
-                prevX = scratchXy[0];
-                prevY = scratchXy[1];
-                hasPrev = visible;
+            }
+
+            if (started) {
+                canvas.drawPath(terrainPath, gridPaint);
+                if (!visibleOnlyMode) {
+                    // Distinct darker ground tint below 0° in All-Sky X-Ray Camera AR mode
+                    terrainPath.lineTo(lastX + downX * diagSpan, lastY + downY * diagSpan);
+                    terrainPath.lineTo(firstX + downX * diagSpan, firstY + downY * diagSpan);
+                    terrainPath.close();
+                    terrainFillPaint.setColor(redLightMode ? 0x52180204 : 0x5201030A);
+                    canvas.drawPath(terrainPath, terrainFillPaint);
+                }
             }
         }
 
@@ -877,12 +939,10 @@ public class SkyOverlayView extends View {
         float dtSec = lastAnimFrameMillis == 0L ? 0.016f : Math.min(0.08f, (nowMs - lastAnimFrameMillis) / 1000f);
         lastAnimFrameMillis = nowMs;
 
-        // Enforce strict angular threshold (12°–15°) around center crosshair, capped to at most 2 nearest targets
+        // Enforce strict angular threshold (12°–15°) around center crosshair, capped to MAX 1 active constellation
         double thresholdDeg = Math.max(12.0, Math.min(15.0, verticalFovDeg * 0.21));
-        int nearestIdx0 = -1;
-        double nearestSep0 = Double.MAX_VALUE;
-        int nearestIdx1 = -1;
-        double nearestSep1 = Double.MAX_VALUE;
+        int nearestIdx = -1;
+        double nearestSep = Double.MAX_VALUE;
 
         for (int i = 0; i < constellations.size(); i++) {
             Constellation c = constellations.get(i);
@@ -896,23 +956,17 @@ public class SkyOverlayView extends View {
             if (!isGuided && centroidSep > thresholdDeg) {
                 continue;
             }
-            // Prioritize guided target at effective separation 0 so it never gets dropped
             double scoreSep = isGuided ? -1.0 : centroidSep;
-            if (scoreSep < nearestSep0) {
-                nearestIdx1 = nearestIdx0;
-                nearestSep1 = nearestSep0;
-                nearestIdx0 = i;
-                nearestSep0 = scoreSep;
-            } else if (scoreSep < nearestSep1 && MAX_ACTIVE_CONSTELLATIONS > 1) {
-                nearestIdx1 = i;
-                nearestSep1 = scoreSep;
+            if (scoreSep < nearestSep) {
+                nearestIdx = i;
+                nearestSep = scoreSep;
             }
         }
 
         boolean stillAnimating = false;
         for (int i = 0; i < constellations.size(); i++) {
             Constellation c = constellations.get(i);
-            boolean activeTarget = (i == nearestIdx0) || (i == nearestIdx1);
+            boolean activeTarget = (i == nearestIdx);
 
             float current = constellationRevealProgress[i];
             float target = activeTarget ? 1.0f : 0.0f;
@@ -1172,9 +1226,10 @@ public class SkyOverlayView extends View {
     private void drawQuadtreeAndNamedStarfield(Canvas canvas, int width, int height, double maxVisibleMag) {
         float density = getResources().getDisplayMetrics().density;
         projectedQuadCount = 0;
+        boolean wideFieldOnly = verticalFovDeg >= WIDE_ZOOM_THRESHOLD_FOV_DEG;
 
-        // 1. Dynamic LoD Quadtree Query (renders stars down to mag 12 on pinch-zoom, full X-Ray parity below 0°)
-        if (spatialStarIndex != null) {
+        // 1. Dynamic LoD Quadtree Query (skipped at wide FOV where only landmark stars render)
+        if (!wideFieldOnly && spatialStarIndex != null) {
             AstronomicalConverter.horizontalToEquatorial(
                     centerAzEl[0], centerAzEl[1], observerLatDeg, observerLonDeg, targetUtcMillis, centerRaDec
             );
@@ -1244,11 +1299,17 @@ public class SkyOverlayView extends View {
             }
         }
 
-        // 2. Named / Catalog Stars (Sirius, Vega, Betelgeuse, etc.) with diffraction spikes & tap targets
+        // 2. Named / Primary Landmark Stars (Sirius, Vega, Betelgeuse, etc.)
         for (int i = 0; i < stars.size(); i++) {
             Star star = stars.get(i);
             double mag = star.getMagnitude();
             boolean isNamedNav = star.hasProperName();
+            if (wideFieldOnly && (!isNamedNav || mag > maxVisibleMag)) {
+                if (mag > maxVisibleMag) {
+                    break;
+                }
+                continue;
+            }
             if (!isNamedNav && mag > maxVisibleMag) {
                 if (spatialStarIndex != null) {
                     continue;
@@ -1272,13 +1333,14 @@ public class SkyOverlayView extends View {
             float magFactor = (float) Math.max(0.18, Math.min(1.0, (6.5 - mag) / 8.0));
             float coreRadius = (1.1f + 3.2f * magFactor) * density;
 
-            if (aboveHorizon) {
-                int spectralColor = redLightMode
-                        ? Color.rgb(239, 68, 68)
-                        : getSpectralTintColor(star.getSpectralType());
+            int spectralColor = redLightMode
+                    ? Color.rgb(239, 68, 68)
+                    : getSpectralTintColor(star.getSpectralType());
 
+            if (aboveHorizon || !visibleOnlyMode) {
+                float xRayScale = aboveHorizon ? 1.0f : 0.62f;
                 if (mag < 3.8) {
-                    int glowAlpha = Math.round(90 + 145 * magFactor);
+                    int glowAlpha = Math.round((90 + 145 * magFactor) * xRayScale);
                     starGlowPaint.setColor(Color.argb(
                             glowAlpha,
                             Color.red(spectralColor),
@@ -1288,18 +1350,18 @@ public class SkyOverlayView extends View {
                     canvas.drawCircle(x, y, coreRadius * 2.4f, starGlowPaint);
                 }
 
-                int coreAlpha = Math.round(145 + 110 * magFactor);
+                int coreAlpha = Math.round((145 + 110 * magFactor) * xRayScale);
                 starCorePaint.setColor(redLightMode ? Color.rgb(254, 202, 202) : Color.rgb(255, 255, 255));
                 starCorePaint.setAlpha(coreAlpha);
                 canvas.drawCircle(x, y, coreRadius, starCorePaint);
 
-                if (mag < 1.0) {
+                if (mag < 1.0 && aboveHorizon) {
                     float spikeLen = coreRadius * 2.5f;
                     canvas.drawLine(x - spikeLen, y, x + spikeLen, y, starSpikePaint);
                     canvas.drawLine(x, y - spikeLen, x, y + spikeLen, starSpikePaint);
+                } else if (!aboveHorizon && mag < 2.2) {
+                    canvas.drawCircle(x, y, coreRadius + 1.5f * density, belowHorizonRingPaint);
                 }
-            } else if (mag < 2.2) {
-                canvas.drawCircle(x, y, coreRadius + 1.5f * density, belowHorizonRingPaint);
             }
 
             if (isNamedNav && (aboveHorizon || mag < 1.6)) {
@@ -1317,11 +1379,17 @@ public class SkyOverlayView extends View {
 
     private void drawDeepSkyObjects(Canvas canvas, int width, int height, double maxDsoMag) {
         float density = getResources().getDisplayMetrics().density;
+        int dsoCoreColor = redLightMode ? Color.rgb(248, 113, 113) : Color.rgb(196, 181, 253);
+        int dsoGlowColor = redLightMode ? Color.argb(85, 239, 68, 68) : Color.argb(85, 139, 92, 246);
+
         for (int i = 0; i < dsos.size(); i++) {
             Dso dso = dsos.get(i);
             double mag = dso.getMagnitude();
             if (mag > maxDsoMag) {
                 break;
+            }
+            if (dso.getName().trim().isEmpty()) {
+                continue;
             }
             boolean aboveHorizon = dso.getElevationDeg() > 0.0;
             if (visibleOnlyMode && !aboveHorizon) {
@@ -1336,20 +1404,35 @@ public class SkyOverlayView extends View {
                 continue;
             }
 
-            float r = (5.0f + (float) Math.min(8.0, dso.getSizeArcmin() * (30.0 / Math.max(5.0, verticalFovDeg)) * 0.25)) * density;
-            if ("gx".equals(dso.getDsoType())) {
+            float r = (4.5f + (float) Math.min(7.5, dso.getSizeArcmin() * (30.0 / Math.max(MIN_VERTICAL_FOV_DEG, verticalFovDeg)) * 0.20)) * density;
+            String dtype = dso.getDsoType();
+            starGlowPaint.setColor(dsoGlowColor);
+            starCorePaint.setColor(dsoCoreColor);
+            starCorePaint.setAlpha(aboveHorizon ? 210 : 135);
+
+            if (dso.isGalaxy()) {
+                // Luminous tilted galactic core + bulge ellipse (never an empty circle)
                 canvas.save();
                 canvas.rotate(-25f, x, y);
-                canvas.drawOval(x - r * 1.4f, y - r * 0.7f, x + r * 1.4f, y + r * 0.7f, dsoPaint);
+                canvas.drawOval(x - r * 1.4f, y - r * 0.65f, x + r * 1.4f, y + r * 0.65f, dsoPaint);
                 canvas.restore();
+                canvas.drawCircle(x, y, r * 0.9f, starGlowPaint);
+                canvas.drawCircle(x, y, 2.0f * density, starCorePaint);
+            } else if ("gc".equals(dtype) || "oc".equals(dtype) || "sfr".equals(dtype)) {
+                // Star-cluster micro-asterism diamond reticle + resolved core cluster dots
+                float d = r * 0.75f;
+                canvas.drawCircle(x, y, 1.8f * density, starCorePaint);
+                canvas.drawCircle(x - d * 0.5f, y - d * 0.4f, 1.2f * density, starCorePaint);
+                canvas.drawCircle(x + d * 0.5f, y + d * 0.3f, 1.2f * density, starCorePaint);
+                canvas.drawCircle(x + d * 0.3f, y - d * 0.5f, 1.1f * density, starCorePaint);
             } else {
-                canvas.drawCircle(x, y, r, dsoPaint);
+                // Emission / planetary nebula volumetric glow + central ionized star pin
+                canvas.drawCircle(x, y, r * 1.15f, starGlowPaint);
+                canvas.drawCircle(x, y, 1.8f * density, starCorePaint);
             }
 
-            if (verticalFovDeg <= 45.0 || mag < 5.5) {
-                labelPaint.setColor(redLightMode ? Color.rgb(248, 113, 113) : Color.rgb(196, 181, 253));
-                canvas.drawText(dso.getName(), x + r + 5f * density, y + 3f * density, labelPaint);
-            }
+            labelPaint.setColor(dsoCoreColor);
+            canvas.drawText(dso.getName(), x + r + 5f * density, y + 3f * density, labelPaint);
             hitTargets.add(new RenderedTarget(dso, x, y));
         }
     }

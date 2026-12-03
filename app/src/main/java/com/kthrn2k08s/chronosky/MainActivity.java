@@ -39,6 +39,7 @@ import com.google.android.material.chip.Chip;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.slider.Slider;
 import com.google.common.util.concurrent.ListenableFuture;
+import com.kthrn2k08s.chronosky.data.AstrometricsDatabaseHelper;
 import com.kthrn2k08s.chronosky.domain.CelestialBody;
 import com.kthrn2k08s.chronosky.domain.CelestialFactory;
 import com.kthrn2k08s.chronosky.location.GnssFix;
@@ -53,6 +54,7 @@ import com.kthrn2k08s.chronosky.ui.CelestialDetailBottomSheet;
 import com.kthrn2k08s.chronosky.ui.QuickSearchBottomSheet;
 import com.kthrn2k08s.chronosky.ui.SkyOverlayView;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -107,7 +109,7 @@ public class MainActivity extends AppCompatActivity {
     private LocationStrategy locationStrategy;
     private OrientationFilter orientationFilter;
     private SkySegmentationAnalyzer skySegmentationAnalyzer;
-    private final ExecutorService backgroundExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService backgroundExecutor = Executors.newFixedThreadPool(3);
     private final ExecutorService analysisExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
@@ -528,14 +530,47 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void loadLocalCatalogs() {
+        final android.content.Context appCtx = getApplicationContext();
+
+        // Background Task 1: Fast-path SQLite verification / async extraction
+        AstrometricsDatabaseHelper.getInstance(appCtx).warmupAsync(backgroundExecutor, null);
+
+        // Background Task 2: Instant Tier-1 stream (Constellations, Solar System, Satellites & Landmark Stars)
         backgroundExecutor.execute(() -> {
             try {
-                SpatialStarIndex starIndex = SpatialStarIndex.loadFromAssets(getApplicationContext().getAssets());
-                List<CelestialBody> loaded = CelestialFactory.loadAllCatalogs(getApplicationContext());
+                List<CelestialBody> tier1 = CelestialFactory.loadTier1LandmarkCatalog(appCtx);
                 runOnUiThread(() -> {
-                    catalog = loaded;
-                    skyOverlayView.setSpatialStarIndex(starIndex);
+                    catalog = new ArrayList<>(tier1);
                     skyOverlayView.setCelestialBodies(catalog);
+                    if (pendingGuidedTargetId != null) {
+                        for (CelestialBody b : catalog) {
+                            if (b.getId().equals(pendingGuidedTargetId)) {
+                                skyOverlayView.setGuidedTarget(b);
+                                pendingGuidedTargetId = null;
+                                break;
+                            }
+                        }
+                    }
+                    propagateCatalog();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> tvCompassTelemetry.setText("Catalog error"));
+            }
+        });
+
+        // Background Task 3: Async Spatial Quadtree + Tier-2 deep stars and purified DSOs
+        backgroundExecutor.execute(() -> {
+            try {
+                SpatialStarIndex starIndex = SpatialStarIndex.loadFromAssets(appCtx.getAssets());
+                runOnUiThread(() -> skyOverlayView.setSpatialStarIndex(starIndex));
+
+                List<CelestialBody> tier2 = CelestialFactory.loadTier2DeepCatalog(appCtx);
+                runOnUiThread(() -> {
+                    List<CelestialBody> merged = new ArrayList<>(catalog.size() + tier2.size());
+                    merged.addAll(catalog);
+                    merged.addAll(tier2);
+                    catalog = merged;
+                    skyOverlayView.appendCatalogBodies(tier2);
                     if (pendingGuidedTargetId != null) {
                         for (CelestialBody b : catalog) {
                             if (b.getId().equals(pendingGuidedTargetId)) {
@@ -547,8 +582,7 @@ public class MainActivity extends AppCompatActivity {
                     }
                     propagateCatalog();
                 });
-            } catch (Exception e) {
-                runOnUiThread(() -> tvCompassTelemetry.setText("Catalog error"));
+            } catch (Exception ignored) {
             }
         });
     }
@@ -672,18 +706,19 @@ public class MainActivity extends AppCompatActivity {
 
     private void updateMicroTelemetry() {
         double fov = skyOverlayView.getVerticalFovDeg();
+        double zoomX = SkyOverlayView.computeZoomFactor(fov);
         if (hasOrientationReadout) {
             String cardinal = AstronomicalConverter.azimuthToCardinal(latestAzimuthDeg);
             tvCompassTelemetry.setText(String.format(
                     Locale.US,
-                    "AZ %03.0f° %s • EL %+03.0f° • FOV %.0f°",
+                    "AZ %03.0f° %s • EL %+03.0f° • %.1fx",
                     latestAzimuthDeg,
                     cardinal,
                     latestElevationDeg,
-                    fov
+                    zoomX
             ));
         } else {
-            tvCompassTelemetry.setText(String.format(Locale.US, "AZ ---° • EL ---° • FOV %.0f°", fov));
+            tvCompassTelemetry.setText(String.format(Locale.US, "AZ ---° • EL ---° • %.1fx", zoomX));
         }
 
         String navSource = latestTelemetry != null
@@ -726,6 +761,7 @@ public class MainActivity extends AppCompatActivity {
         StringBuilder msg = new StringBuilder();
         double fov = skyOverlayView.getVerticalFovDeg();
         double maxMag = SkyOverlayView.computeMaxVisibleMagnitude(fov);
+        double zoomX = SkyOverlayView.computeZoomFactor(fov);
 
         if (latestTelemetry != null) {
             msg.append(String.format(Locale.US, "Status    : %s\n", latestTelemetry.formatStatusModeLabel()));
@@ -748,9 +784,10 @@ public class MainActivity extends AppCompatActivity {
 
         msg.append(String.format(
                 Locale.US,
-                "Sensors   : %s\nOptics    : FOV %.1f° (Limiting Mag %.1f)\n",
+                "Sensors   : %s\nOptics    : FOV %.1f° (%.1fx Zoom • Mag %.1f)\n",
                 orientationFilter.getCalibrationLabel(),
                 fov,
+                zoomX,
                 maxMag
         ));
 
