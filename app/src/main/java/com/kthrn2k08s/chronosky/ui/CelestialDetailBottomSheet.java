@@ -327,26 +327,42 @@ public class CelestialDetailBottomSheet extends BottomSheetDialogFragment {
             if (!isAdded()) {
                 return;
             }
-            requireActivity().runOnUiThread(() -> {
-                if (entry == null) {
+            if (entry == null) {
+                requireActivity().runOnUiThread(() -> {
+                    if (!isAdded()) {
+                        return;
+                    }
                     ivCutout.setVisibility(View.GONE);
                     tvBadge.setText(onlineEnabled ? "ONLINE (NO REMOTE DATA)" : "OFFLINE SQLITE CORE");
                     tvMeta.setText(onlineEnabled
                             ? "No extended record returned from remote archive (device may be offline)."
                             : "Offline core active. Toggle Online API above or on HUD to fetch DSS2 cutouts & SIMBAD metadata.");
-                    return;
-                }
-
-                tvBadge.setText(fromNetwork ? ("ONLINE SYNC • " + entry.source) : ("CACHED LOCAL • " + entry.source));
-                tvMeta.setText(entry.extendedSummary);
-                if (!entry.imagePath.isEmpty()) {
-                    Bitmap bmp = BitmapFactory.decodeFile(entry.imagePath);
-                    if (bmp != null) {
-                        ivCutout.setImageBitmap(bmp);
-                        ivCutout.setVisibility(View.VISIBLE);
+                });
+                return;
+            }
+            if (!dbExecutor.isShutdown()) {
+                dbExecutor.execute(() -> {
+                    final Bitmap decodedCutout = !entry.imagePath.isEmpty()
+                            ? BitmapFactory.decodeFile(entry.imagePath)
+                            : null;
+                    if (!isAdded()) {
+                        return;
                     }
-                }
-            });
+                    requireActivity().runOnUiThread(() -> {
+                        if (!isAdded()) {
+                            return;
+                        }
+                        tvBadge.setText(fromNetwork ? ("ONLINE SYNC • " + entry.source) : ("CACHED LOCAL • " + entry.source));
+                        tvMeta.setText(entry.extendedSummary);
+                        if (decodedCutout != null) {
+                            ivCutout.setImageBitmap(decodedCutout);
+                            ivCutout.setVisibility(View.VISIBLE);
+                        } else {
+                            ivCutout.setVisibility(View.GONE);
+                        }
+                    });
+                });
+            }
         });
     }
 

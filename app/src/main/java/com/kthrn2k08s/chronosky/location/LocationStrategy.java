@@ -14,6 +14,9 @@ public interface LocationStrategy {
 
         default void onLocationServicesDisabled() {
         }
+
+        default void onLocationServicesResumed() {
+        }
     }
 
     void start(Listener listener);

@@ -196,7 +196,8 @@ public class SkyOverlayView extends View {
     private boolean scaleGestureInProgress = false;
 
     private final List<Constellation> constellations = new ArrayList<>(96);
-    private float[] constellationRevealProgress = new float[96];
+    private int activeConstellationIndex = -1;
+    private float activeConstellationAlpha = 0f;
     private long lastAnimFrameMillis = 0L;
 
     private final List<Star> stars = new ArrayList<>(9500);
@@ -210,7 +211,7 @@ public class SkyOverlayView extends View {
     private SpatialStarIndex spatialStarIndex;
 
     @Nullable
-    private Bitmap skyOcclusionMask;
+    private volatile Bitmap skyOcclusionMask;
     private List<PointF> brightSpotsNormalized = Collections.emptyList();
 
     private boolean hasOrientation = false;
@@ -473,8 +474,9 @@ public class SkyOverlayView extends View {
                 moonBody = (Moon) body;
             }
         }
-        if (constellationRevealProgress.length != constellations.size()) {
-            constellationRevealProgress = new float[constellations.size()];
+        if (activeConstellationIndex >= constellations.size()) {
+            activeConstellationIndex = -1;
+            activeConstellationAlpha = 0f;
         }
         invalidate();
     }
@@ -565,7 +567,16 @@ public class SkyOverlayView extends View {
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        artBitmapCache.evictAll();
+        pendingBitmapLoads.clear();
+        skyOcclusionMask = null;
+    }
+
+    public void releaseResources() {
         artDecodeExecutor.shutdownNow();
+        artBitmapCache.evictAll();
+        pendingBitmapLoads.clear();
+        skyOcclusionMask = null;
     }
 
     @Override
@@ -934,64 +945,154 @@ public class SkyOverlayView extends View {
         }
     }
 
+    private static boolean hasAnyStarAboveHorizon(Constellation c) {
+        List<Constellation.Node> nodes = c.getNodes();
+        for (int i = 0; i < nodes.size(); i++) {
+            if (nodes.get(i).getElevationDeg() >= 0.0) {
+                return true;
+            }
+        }
+        ConstellationArt art = c.getArtwork();
+        if (art != null) {
+            if (art.getAnchor1().getElevationDeg() >= 0.0
+                    || art.getAnchor2().getElevationDeg() >= 0.0
+                    || art.getAnchor3().getElevationDeg() >= 0.0) {
+                return true;
+            }
+        }
+        return nodes.isEmpty() && c.getElevationDeg() >= 0.0;
+    }
+
+    /**
+     * Selects the single nearest visible constellation to ({@code centerAzDeg}, {@code centerElDeg})
+     * by computing exact minimum angular separation against ALL asterism vertices and ALL edge
+     * segment midpoints (with a small centroid tie-breaker so compact constellations like PUPPIS
+     * beat sprawling neighbors like CARINA when targeting shared boundary stars such as Naos).
+     */
+    public static int computeClosestConstellationIndex(
+            @NonNull List<Constellation> constellations,
+            double centerAzDeg,
+            double centerElDeg,
+            double thresholdDeg,
+            boolean visibleOnlyMode,
+            @Nullable CelestialBody guidedTarget
+    ) {
+        int desiredIdx = -1;
+        double bestScore = Double.MAX_VALUE;
+
+        for (int i = 0; i < constellations.size(); i++) {
+            Constellation c = constellations.get(i);
+            if (visibleOnlyMode && !hasAnyStarAboveHorizon(c)) {
+                continue;
+            }
+            boolean isGuided = (c == guidedTarget);
+            double centroidSep = AstronomicalConverter.angularSeparationDeg(
+                    centerAzDeg, centerElDeg, c.getAzimuthDeg(), c.getElevationDeg()
+            );
+            double minFeatureSep = centroidSep;
+
+            // Evaluate ALL asterism vertices
+            List<Constellation.Node> nodes = c.getNodes();
+            for (int n = 0; n < nodes.size(); n++) {
+                Constellation.Node node = nodes.get(n);
+                double sep = AstronomicalConverter.angularSeparationDeg(
+                        centerAzDeg, centerElDeg, node.getAzimuthDeg(), node.getElevationDeg()
+                );
+                if (sep < minFeatureSep) {
+                    minFeatureSep = sep;
+                }
+            }
+
+            // Evaluate ALL asterism edge segment midpoints in 3D unit-vector space (360-wrap safe)
+            List<Constellation.Edge> edges = c.getEdges();
+            for (int e = 0; e < edges.size(); e++) {
+                Constellation.Edge edge = edges.get(e);
+                Constellation.Node n1 = nodes.get(edge.getFromIndex());
+                Constellation.Node n2 = nodes.get(edge.getToIndex());
+
+                double az1 = Math.toRadians(n1.getAzimuthDeg());
+                double el1 = Math.toRadians(n1.getElevationDeg());
+                double az2 = Math.toRadians(n2.getAzimuthDeg());
+                double el2 = Math.toRadians(n2.getElevationDeg());
+
+                double mx = Math.cos(el1) * Math.sin(az1) + Math.cos(el2) * Math.sin(az2);
+                double my = Math.cos(el1) * Math.cos(az1) + Math.cos(el2) * Math.cos(az2);
+                double mz = Math.sin(el1) + Math.sin(el2);
+                double mNorm = Math.sqrt(mx * mx + my * my + mz * mz);
+                if (mNorm > 1e-6) {
+                    double midElDeg = Math.toDegrees(Math.asin(Math.max(-1.0, Math.min(1.0, mz / mNorm))));
+                    double midAzDeg = (Math.toDegrees(Math.atan2(mx, my)) + 360.0) % 360.0;
+                    double midSep = AstronomicalConverter.angularSeparationDeg(
+                            centerAzDeg, centerElDeg, midAzDeg, midElDeg
+                    );
+                    if (midSep < minFeatureSep) {
+                        minFeatureSep = midSep;
+                    }
+                }
+            }
+
+            if (!isGuided && minFeatureSep > thresholdDeg) {
+                continue;
+            }
+            double score = isGuided ? -1.0 : (minFeatureSep + 0.08 * centroidSep);
+            if (score < bestScore) {
+                bestScore = score;
+                desiredIdx = i;
+            }
+        }
+        return desiredIdx;
+    }
+
     private boolean drawConstellationsWithProximityAnimation(Canvas canvas, int width, int height) {
         long nowMs = SystemClock.uptimeMillis();
         float dtSec = lastAnimFrameMillis == 0L ? 0.016f : Math.min(0.08f, (nowMs - lastAnimFrameMillis) / 1000f);
         lastAnimFrameMillis = nowMs;
 
-        // Enforce strict angular threshold (12°–15°) around center crosshair, capped to MAX 1 active constellation
+        // Enforce strict angular threshold (12°–15°) around center crosshair, capped strictly to ONE active constellation
         double thresholdDeg = Math.max(12.0, Math.min(15.0, verticalFovDeg * 0.21));
-        int nearestIdx = -1;
-        double nearestSep = Double.MAX_VALUE;
+        int desiredIdx = computeClosestConstellationIndex(
+                constellations, centerAzEl[0], centerAzEl[1], thresholdDeg, visibleOnlyMode, guidedTarget
+        );
 
-        for (int i = 0; i < constellations.size(); i++) {
-            Constellation c = constellations.get(i);
-            if (visibleOnlyMode && c.getElevationDeg() <= -2.0) {
-                continue;
-            }
-            double centroidSep = AstronomicalConverter.angularSeparationDeg(
-                    centerAzEl[0], centerAzEl[1], c.getAzimuthDeg(), c.getElevationDeg()
-            );
-            boolean isGuided = (c == guidedTarget);
-            if (!isGuided && centroidSep > thresholdDeg) {
-                continue;
-            }
-            double scoreSep = isGuided ? -1.0 : centroidSep;
-            if (scoreSep < nearestSep) {
-                nearestIdx = i;
-                nearestSep = scoreSep;
-            }
+        // Single-slot transition state machine: strictly fade outgoing constellation to 0.0 BEFORE fading in incoming one
+        if (activeConstellationIndex < 0 || activeConstellationIndex >= constellations.size()) {
+            activeConstellationIndex = desiredIdx;
+            activeConstellationAlpha = 0f;
         }
 
         boolean stillAnimating = false;
-        for (int i = 0; i < constellations.size(); i++) {
-            Constellation c = constellations.get(i);
-            boolean activeTarget = (i == nearestIdx);
-
-            float current = constellationRevealProgress[i];
-            float target = activeTarget ? 1.0f : 0.0f;
-            if (Math.abs(current - target) > 0.005f) {
-                float speed = target > current ? 2.4f : 2.8f; // ~420ms reveal, ~350ms fade
-                if (target > current) {
-                    current = Math.min(1.0f, current + speed * dtSec);
+        if (activeConstellationIndex >= 0) {
+            boolean targetingActive = (activeConstellationIndex == desiredIdx);
+            if (targetingActive) {
+                if (activeConstellationAlpha < 0.995f) {
+                    activeConstellationAlpha = Math.min(1.0f, activeConstellationAlpha + 2.4f * dtSec);
+                    stillAnimating = true;
                 } else {
-                    current = Math.max(0.0f, current - speed * dtSec);
+                    activeConstellationAlpha = 1.0f;
                 }
-                constellationRevealProgress[i] = current;
-                stillAnimating = true;
             } else {
-                constellationRevealProgress[i] = target;
-                current = target;
+                if (activeConstellationAlpha > 0.005f) {
+                    activeConstellationAlpha = Math.max(0.0f, activeConstellationAlpha - 3.2f * dtSec);
+                    stillAnimating = true;
+                } else {
+                    activeConstellationAlpha = 0f;
+                    activeConstellationIndex = desiredIdx;
+                    if (activeConstellationIndex >= 0) {
+                        stillAnimating = true;
+                    }
+                }
             }
 
-            if (current > 0.01f) {
-                drawConstellation(canvas, c, current, width, height);
+            if (activeConstellationIndex >= 0 && activeConstellationAlpha > 0.01f) {
+                drawSingleConstellation(
+                        canvas, constellations.get(activeConstellationIndex), activeConstellationAlpha, width, height
+                );
             }
         }
         return stillAnimating;
     }
 
-    private void drawConstellation(Canvas canvas, Constellation c, float revealProgress, int width, int height) {
+    private void drawSingleConstellation(Canvas canvas, Constellation c, float revealProgress, int width, int height) {
         List<Constellation.Node> nodes = c.getNodes();
 
         // 1. Stellarium Western Illustrated Artwork faded & warped via 3-point HIP Matrix
@@ -1016,8 +1117,6 @@ public class SkyOverlayView extends View {
 
         int baseGlowAlpha = redLightMode ? 95 : 110;
         int baseLineAlpha = redLightMode ? 215 : 225;
-        constellationGlowPaint.setAlpha(Math.round(baseGlowAlpha * revealProgress));
-        constellationLinePaint.setAlpha(Math.round(baseLineAlpha * revealProgress));
 
         for (int i = 0; i < edgeCount; i++) {
             float segT = Math.max(0f, Math.min(1f, revealProgress * edgeCount - i));
@@ -1028,8 +1127,8 @@ public class SkyOverlayView extends View {
             Constellation.Edge edge = edges.get(i);
             Constellation.Node n1 = nodes.get(edge.getFromIndex());
             Constellation.Node n2 = nodes.get(edge.getToIndex());
-            boolean segBelowHorizon = n1.getElevationDeg() <= 0.0 && n2.getElevationDeg() <= 0.0;
-            if (visibleOnlyMode && (n1.getElevationDeg() <= -1.0 || n2.getElevationDeg() <= -1.0)) {
+            boolean bothBelow = n1.getElevationDeg() < 0.0 && n2.getElevationDeg() < 0.0;
+            if (visibleOnlyMode && bothBelow) {
                 continue;
             }
             boolean v1 = projectCelestial(n1.getAzimuthDeg(), n1.getElevationDeg(), width, height, scratchXy);
@@ -1037,7 +1136,7 @@ public class SkyOverlayView extends View {
             if (v1 && v2) {
                 float endX = scratchXy[0] + (scratchXy2[0] - scratchXy[0]) * segT;
                 float endY = scratchXy[1] + (scratchXy2[1] - scratchXy[1]) * segT;
-                float depthFactor = segBelowHorizon ? 0.65f : 1.0f;
+                float depthFactor = bothBelow ? 0.65f : 1.0f;
                 constellationGlowPaint.setAlpha(Math.round(baseGlowAlpha * revealProgress * depthFactor));
                 constellationLinePaint.setAlpha(Math.round(baseLineAlpha * revealProgress * depthFactor));
                 canvas.drawLine(scratchXy[0], scratchXy[1], endX, endY, constellationGlowPaint);
@@ -1054,17 +1153,20 @@ public class SkyOverlayView extends View {
 
         for (int i = 0; i < nodes.size(); i++) {
             Constellation.Node node = nodes.get(i);
-            if (visibleOnlyMode && node.getElevationDeg() <= -1.0) {
+            boolean below = node.getElevationDeg() < 0.0;
+            if (visibleOnlyMode && below) {
                 continue;
             }
             if (projectCelestial(node.getAzimuthDeg(), node.getElevationDeg(), width, height, scratchXy)) {
-                float nodeAlphaScale = node.getElevationDeg() > 0.0 ? 1.0f : 0.65f;
+                float nodeAlphaScale = below ? 0.65f : 1.0f;
                 constellationNodePaint.setAlpha(Math.round(230 * revealProgress * nodeAlphaScale));
-                canvas.drawCircle(scratchXy[0], scratchXy[1], 2.0f * density, constellationNodePaint);
+                canvas.drawCircle(scratchXy[0], scratchXy[1], 2.1f * density, constellationNodePaint);
             }
         }
 
-        if (projectCelestial(c.getAzimuthDeg(), c.getElevationDeg(), width, height, scratchXy)) {
+        if (revealProgress > 0.08f
+                && (!visibleOnlyMode || c.getElevationDeg() >= 0.0)
+                && projectCelestial(c.getAzimuthDeg(), c.getElevationDeg(), width, height, scratchXy)) {
             float x = scratchXy[0];
             float y = scratchXy[1];
             if (isOnScreen(x, y, width, height)) {
@@ -1080,9 +1182,11 @@ public class SkyOverlayView extends View {
             }
         }
 
-        activeConstellationHits.add(new ActiveConstellationHit(
-                c, drawnBmp, drawnMatrix, drawnBounds, edgeCoords, activeEdgeSegs
-        ));
+        if (activeEdgeSegs > 0 || drawnBounds != null) {
+            activeConstellationHits.add(new ActiveConstellationHit(
+                    c, drawnBmp, drawnMatrix, drawnBounds, edgeCoords, activeEdgeSegs
+            ));
+        }
     }
 
     @Nullable
@@ -1095,7 +1199,7 @@ public class SkyOverlayView extends View {
         ConstellationArt.Anchor a2 = art.getAnchor2();
         ConstellationArt.Anchor a3 = art.getAnchor3();
 
-        if (visibleOnlyMode && (a1.getElevationDeg() <= -3.0 || a2.getElevationDeg() <= -3.0 || a3.getElevationDeg() <= -3.0)) {
+        if (visibleOnlyMode && a1.getElevationDeg() < 0.0 && a2.getElevationDeg() < 0.0 && a3.getElevationDeg() < 0.0) {
             return null;
         }
 
@@ -1110,7 +1214,7 @@ public class SkyOverlayView extends View {
         float maxX = Math.max(scratchXy[0], Math.max(scratchXy2[0], scratchXy3[0]));
         float minY = Math.min(scratchXy[1], Math.min(scratchXy2[1], scratchXy3[1]));
         float maxY = Math.max(scratchXy[1], Math.max(scratchXy2[1], scratchXy3[1]));
-        float margin = Math.max(width, height) * 0.45f;
+        float margin = Math.max(width, height) * 0.85f;
         if (maxX < -margin || minX > width + margin || maxY < -margin || minY > height + margin) {
             return null;
         }
@@ -1160,6 +1264,9 @@ public class SkyOverlayView extends View {
     }
 
     private void enqueueArtBitmapDecode(ConstellationArt art) {
+        if (artDecodeExecutor.isShutdown()) {
+            return;
+        }
         String assetPath = art.getAssetPath();
         if (!pendingBitmapLoads.add(assetPath)) {
             return;
@@ -1700,9 +1807,12 @@ public class SkyOverlayView extends View {
 
         if (locked != lastLockedBody) {
             lastLockedBody = locked;
-            if (crosshairLockListener != null) {
-                crosshairLockListener.onCrosshairLockChanged(locked);
-            }
+            final CelestialBody dispatched = locked;
+            post(() -> {
+                if (crosshairLockListener != null && lastLockedBody == dispatched) {
+                    crosshairLockListener.onCrosshairLockChanged(dispatched);
+                }
+            });
         }
     }
 

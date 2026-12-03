@@ -3,6 +3,7 @@ package com.kthrn2k08s.chronosky.sensor;
 import android.graphics.Bitmap;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.camera.core.ImageAnalysis;
 import androidx.camera.core.ImageProxy;
 
@@ -11,22 +12,25 @@ import java.nio.ByteBuffer;
 /**
  * Real-time CameraX {@link ImageAnalysis.Analyzer} that performs open-sky segmentation
  * using YUV luminance/chrominance sky cues, local gradient smoothness, and device horizon
- * pitch heuristics. Produces a temporally smoothed 48x64 ARGB alpha mask used by
+ * pitch heuristics. Produces a double-buffered, temporally smoothed 48x64 ARGB alpha mask used by
  * {@code SkyOverlayView} ({@code PorterDuff.Mode.DST_IN}) to strictly occlude indoor
  * ceilings, walls, trees, and terrain silhouettes in {@code Visible Only} camera mode.
  */
 public class SkySegmentationAnalyzer implements ImageAnalysis.Analyzer {
 
     public interface Listener {
-        void onSkyMaskUpdated(@NonNull Bitmap maskBitmap, float openSkyFraction);
+        void onSkyMaskUpdated(@Nullable Bitmap maskBitmap, float openSkyFraction);
     }
 
     public static final int MASK_WIDTH = 48;
     public static final int MASK_HEIGHT = 64;
 
     private final Listener listener;
-    private final Object bitmapLock = new Object();
-    private final Bitmap frontBitmap = Bitmap.createBitmap(MASK_WIDTH, MASK_HEIGHT, Bitmap.Config.ARGB_8888);
+    private final Bitmap[] maskBuffers = new Bitmap[]{
+            Bitmap.createBitmap(MASK_WIDTH, MASK_HEIGHT, Bitmap.Config.ARGB_8888),
+            Bitmap.createBitmap(MASK_WIDTH, MASK_HEIGHT, Bitmap.Config.ARGB_8888)
+    };
+    private int writeBufferIndex = 0;
     private final float[] rawProb = new float[MASK_WIDTH * MASK_HEIGHT];
     private final float[] blurredProb = new float[MASK_WIDTH * MASK_HEIGHT];
     private final float[] smoothedProb = new float[MASK_WIDTH * MASK_HEIGHT];
@@ -45,6 +49,7 @@ public class SkySegmentationAnalyzer implements ImageAnalysis.Analyzer {
         this.enabled = enabled;
         if (!enabled) {
             java.util.Arrays.fill(smoothedProb, 0.0f);
+            listener.onSkyMaskUpdated(null, 0.0f);
         }
     }
 
@@ -177,10 +182,10 @@ public class SkySegmentationAnalyzer implements ImageAnalysis.Analyzer {
                 argbPixels[i] = (alpha << 24) | 0x00FFFFFF;
             }
 
-            synchronized (bitmapLock) {
-                frontBitmap.setPixels(argbPixels, 0, MASK_WIDTH, 0, 0, MASK_WIDTH, MASK_HEIGHT);
-            }
-            listener.onSkyMaskUpdated(frontBitmap, skySum / argbPixels.length);
+            Bitmap outBitmap = maskBuffers[writeBufferIndex];
+            outBitmap.setPixels(argbPixels, 0, MASK_WIDTH, 0, 0, MASK_WIDTH, MASK_HEIGHT);
+            writeBufferIndex = 1 - writeBufferIndex;
+            listener.onSkyMaskUpdated(outBitmap, skySum / argbPixels.length);
         } finally {
             image.close();
         }

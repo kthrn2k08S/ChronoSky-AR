@@ -18,7 +18,11 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * Factory responsible for streaming and parsing all offline JSON celestial catalogs
@@ -37,27 +41,34 @@ public final class CelestialFactory {
     }
 
     public static List<CelestialBody> loadAllCatalogs(Context context) throws IOException, JSONException {
-        AssetManager assets = context.getAssets();
         List<CelestialBody> catalog = new ArrayList<>(10500);
-        catalog.addAll(loadConstellations(assets));
-        catalog.addAll(loadStars(assets, 99.0));
-        catalog.addAll(loadDsos(assets));
-        catalog.addAll(loadPlanets(assets));
-        catalog.addAll(loadSatellites(assets));
-        catalog.add(new Sun());
-        catalog.add(new Moon());
+        catalog.addAll(loadTier1LandmarkCatalog(context));
+        catalog.addAll(loadTier2DeepCatalog(context));
         return catalog;
     }
 
     /**
-     * Tier-1 startup loader: parses only Constellations, Solar System bodies, Satellites,
-     * and bright landmark stars (mag <= 3.5) so initial AR rendering starts cleanly under 500ms.
+     * Tier-1 startup loader: loads Solar System bodies, Satellites, bright landmark stars (mag <= 3.5),
+     * AND force-includes all ~691 constellation HIP anchor stars so every constellation line and artwork
+     * anchor resolves deterministically on frame 1 (<500ms cold start).
      */
     public static List<CelestialBody> loadTier1LandmarkCatalog(Context context) throws IOException, JSONException {
         AssetManager assets = context.getAssets();
-        List<CelestialBody> tier1 = new ArrayList<>(450);
-        tier1.addAll(loadConstellations(assets));
-        tier1.addAll(loadStars(assets, 3.5));
+        Set<Integer> requiredAnchorHips = FabConstellationLoader.collectAllAnchorHipIds(assets);
+        List<Star> tier1Stars = loadStars(assets, 3.5, requiredAnchorHips);
+
+        Map<Integer, double[]> hipCoords = new HashMap<>(tier1Stars.size());
+        for (int i = 0; i < tier1Stars.size(); i++) {
+            Star s = tier1Stars.get(i);
+            if (s.getHipId() > 0) {
+                hipCoords.put(s.getHipId(), new double[]{s.getRaHours(), s.getDecDeg()});
+            }
+        }
+
+        List<Constellation> constellations = FabConstellationLoader.loadConstellationsFromFab(assets, hipCoords);
+        List<CelestialBody> tier1 = new ArrayList<>(constellations.size() + tier1Stars.size() + 32);
+        tier1.addAll(constellations);
+        tier1.addAll(tier1Stars);
         tier1.addAll(loadPlanets(assets));
         tier1.addAll(loadSatellites(assets));
         tier1.add(new Sun());
@@ -66,15 +77,17 @@ public final class CelestialFactory {
     }
 
     /**
-     * Tier-2 asynchronous loader: streams deeper catalog stars (mag > 3.5) and purified DSOs.
+     * Tier-2 asynchronous loader: streams remaining catalog stars (mag > 3.5 not already loaded
+     * as constellation anchors) and purified DSOs.
      */
     public static List<CelestialBody> loadTier2DeepCatalog(Context context) throws IOException {
         AssetManager assets = context.getAssets();
-        List<Star> allStars = loadStars(assets, 99.0);
+        Set<Integer> anchorHips = FabConstellationLoader.collectAllAnchorHipIds(assets);
+        List<Star> allStars = loadStars(assets, 99.0, Collections.emptySet());
         List<CelestialBody> tier2 = new ArrayList<>(allStars.size() + 300);
         for (int i = 0; i < allStars.size(); i++) {
             Star s = allStars.get(i);
-            if (s.getMagnitude() > 3.5) {
+            if (s.getMagnitude() > 3.5 && !anchorHips.contains(s.getHipId())) {
                 tier2.add(s);
             }
         }
@@ -83,11 +96,19 @@ public final class CelestialFactory {
     }
 
     public static List<Star> loadStars(AssetManager assets) throws IOException {
-        return loadStars(assets, 99.0);
+        return loadStars(assets, 99.0, Collections.emptySet());
     }
 
-    public static List<Star> loadStars(AssetManager assets, double maxMagnitudeCutoff) throws IOException {
-        List<Star> stars = new ArrayList<>(maxMagnitudeCutoff <= 4.0 ? 350 : 9500);
+    public static List<Star> loadStars(
+            AssetManager assets,
+            double maxMagnitudeCutoff,
+            Set<Integer> forceIncludeHips
+    ) throws IOException {
+        boolean unlimited = maxMagnitudeCutoff >= 90.0;
+        List<Star> stars = new ArrayList<>(unlimited ? 9500 : 850);
+        Set<Integer> remainingRequired = forceIncludeHips != null && !forceIncludeHips.isEmpty()
+                ? new java.util.HashSet<>(forceIncludeHips)
+                : Collections.emptySet();
         try (InputStream is = assets.open(STARS_ASSET);
              JsonReader reader = new JsonReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
             reader.beginArray();
@@ -157,9 +178,13 @@ public final class CelestialFactory {
                 }
                 reader.endObject();
 
-                if (magnitude > maxMagnitudeCutoff) {
-                    // stars.json is sorted ascending by magnitude, enabling early Tier-1 exit
-                    break;
+                boolean forceInclude = !remainingRequired.isEmpty() && remainingRequired.remove(hipId);
+                if (magnitude > maxMagnitudeCutoff && !forceInclude) {
+                    if (remainingRequired.isEmpty()) {
+                        // Safe early exit once bright tier & all required constellation HIP anchors are collected
+                        break;
+                    }
+                    continue;
                 }
                 if (description.isEmpty()) {
                     description = "Catalog star " + designation + " in " + constellation
@@ -177,140 +202,7 @@ public final class CelestialFactory {
     }
 
     public static List<Constellation> loadConstellations(AssetManager assets) throws IOException {
-        ConstellationArtResolver artResolver = new ConstellationArtResolver(assets);
-        List<Constellation> constellations = new ArrayList<>(88);
-        try (InputStream is = assets.open(CONSTELLATIONS_WESTERN_ASSET);
-             JsonReader reader = new JsonReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
-            reader.beginArray();
-            while (reader.hasNext()) {
-                String id = "";
-                String iau = "";
-                String name = "";
-                String englishName = "";
-                double raHours = 0;
-                double decDeg = 0;
-                double magnitude = 2.0;
-                String mythology = "";
-                List<Constellation.Node> nodes = new ArrayList<>();
-                List<Constellation.Edge> edges = new ArrayList<>();
-                ConstellationArt artwork = null;
-
-                reader.beginObject();
-                while (reader.hasNext()) {
-                    String key = reader.nextName();
-                    if (reader.peek() == JsonToken.NULL) {
-                        reader.skipValue();
-                        continue;
-                    }
-                    switch (key) {
-                        case "id":
-                            id = reader.nextString();
-                            break;
-                        case "iau":
-                            iau = reader.nextString();
-                            break;
-                        case "name":
-                            name = reader.nextString();
-                            break;
-                        case "englishName":
-                            englishName = reader.nextString();
-                            break;
-                        case "raHours":
-                            raHours = reader.nextDouble();
-                            break;
-                        case "decDeg":
-                            decDeg = reader.nextDouble();
-                            break;
-                        case "magnitude":
-                            magnitude = reader.nextDouble();
-                            break;
-                        case "mythology":
-                            mythology = reader.nextString();
-                            break;
-                        case "nodes":
-                            reader.beginArray();
-                            while (reader.hasNext()) {
-                                int hip = 0;
-                                double nRa = 0;
-                                double nDec = 0;
-                                reader.beginObject();
-                                while (reader.hasNext()) {
-                                    String nk = reader.nextName();
-                                    switch (nk) {
-                                        case "hip":
-                                            hip = reader.nextInt();
-                                            break;
-                                        case "raHours":
-                                            nRa = reader.nextDouble();
-                                            break;
-                                        case "decDeg":
-                                            nDec = reader.nextDouble();
-                                            break;
-                                        default:
-                                            reader.skipValue();
-                                            break;
-                                    }
-                                }
-                                reader.endObject();
-                                nodes.add(new Constellation.Node("hip_" + hip, nRa, nDec));
-                            }
-                            reader.endArray();
-                            break;
-                        case "edges":
-                            reader.beginArray();
-                            while (reader.hasNext()) {
-                                reader.beginArray();
-                                int fromIdx = reader.nextInt();
-                                int toIdx = reader.nextInt();
-                                reader.endArray();
-                                edges.add(new Constellation.Edge(fromIdx, toIdx));
-                            }
-                            reader.endArray();
-                            break;
-                        case "image":
-                            artwork = readConstellationImage(reader);
-                            break;
-                        default:
-                            reader.skipValue();
-                            break;
-                    }
-                }
-                reader.endObject();
-
-                constellations.add(new Constellation(
-                        id, name, iau, englishName, raHours, decDeg,
-                        magnitude, mythology, nodes, edges,
-                        resolveConstellationArtwork(artResolver, artwork, iau, name, englishName)
-                ));
-            }
-            reader.endArray();
-        }
-        return constellations;
-    }
-
-    @Nullable
-    private static ConstellationArt resolveConstellationArtwork(
-            ConstellationArtResolver resolver,
-            @Nullable ConstellationArt rawArtwork,
-            String iau,
-            String name,
-            String englishName
-    ) {
-        if (rawArtwork == null) {
-            return null;
-        }
-        String resolvedPath = resolver.resolveAssetPath(rawArtwork.getAssetPath(), iau, name, englishName);
-        if (resolvedPath == null || resolvedPath.equals(rawArtwork.getAssetPath())) {
-            return rawArtwork;
-        }
-        return new ConstellationArt(
-                resolvedPath,
-                rawArtwork.getImageWidth(),
-                rawArtwork.getImageHeight(),
-                rawArtwork.getAnchor1(),
-                rawArtwork.getAnchor2(),
-                rawArtwork.getAnchor3()
-        );
+        return FabConstellationLoader.loadConstellationsFromFab(assets, Collections.emptyMap());
     }
 
     private static boolean isPurgedUnstructuredDso(String name, String designation, String dsoType) {
@@ -325,79 +217,8 @@ public final class CelestialFactory {
                 || upperName.matches("^B\\s*\\d+.*") || upperDesig.matches("^B\\s*\\d+.*");
     }
 
-    private static ConstellationArt readConstellationImage(JsonReader reader) throws IOException {
-        String file = "";
-        int width = 512;
-        int height = 512;
-        List<ConstellationArt.Anchor> anchors = new ArrayList<>(3);
-
-        reader.beginObject();
-        while (reader.hasNext()) {
-            String key = reader.nextName();
-            switch (key) {
-                case "file":
-                    file = reader.nextString();
-                    break;
-                case "width":
-                    width = reader.nextInt();
-                    break;
-                case "height":
-                    height = reader.nextInt();
-                    break;
-                case "anchors":
-                    reader.beginArray();
-                    while (reader.hasNext()) {
-                        int hip = 0;
-                        float imgX = 0;
-                        float imgY = 0;
-                        double ra = 0;
-                        double dec = 0;
-                        reader.beginObject();
-                        while (reader.hasNext()) {
-                            String ak = reader.nextName();
-                            switch (ak) {
-                                case "hip":
-                                    hip = reader.nextInt();
-                                    break;
-                                case "imageX":
-                                    imgX = (float) reader.nextDouble();
-                                    break;
-                                case "imageY":
-                                    imgY = (float) reader.nextDouble();
-                                    break;
-                                case "raHours":
-                                    ra = reader.nextDouble();
-                                    break;
-                                case "decDeg":
-                                    dec = reader.nextDouble();
-                                    break;
-                                default:
-                                    reader.skipValue();
-                                    break;
-                            }
-                        }
-                        reader.endObject();
-                        anchors.add(new ConstellationArt.Anchor(hip, imgX, imgY, ra, dec));
-                    }
-                    reader.endArray();
-                    break;
-                default:
-                    reader.skipValue();
-                    break;
-            }
-        }
-        reader.endObject();
-
-        if (file.isEmpty() || anchors.size() != 3) {
-            return null;
-        }
-        return new ConstellationArt(
-                file, width, height, anchors.get(0), anchors.get(1), anchors.get(2)
-        );
-    }
-
     public static List<Dso> loadDsos(AssetManager assets) throws IOException {
-        List<Dso> dsos = new ArrayList<>(3500);
+        List<Dso> dsos = new ArrayList<>(250);
         try (InputStream is = assets.open(DSO_ASSET);
              JsonReader reader = new JsonReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
             reader.beginArray();

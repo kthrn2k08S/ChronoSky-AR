@@ -42,8 +42,13 @@ public class NavicPriorityStrategy implements LocationStrategy {
     private final BroadcastReceiver locationModeReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            if (running && listener != null && !isSystemLocationEnabled()) {
+            if (!running || listener == null) {
+                return;
+            }
+            if (!isSystemLocationEnabled()) {
                 listener.onLocationServicesDisabled();
+            } else {
+                resumeAfterLocationEnabled();
             }
         }
     };
@@ -315,6 +320,32 @@ public class NavicPriorityStrategy implements LocationStrategy {
         }
         if (best != null) {
             emitLocation(best);
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private void resumeAfterLocationEnabled() {
+        if (!running || locationManager == null || listener == null) {
+            return;
+        }
+        listener.onLocationServicesResumed();
+        emitBestLastKnownLocation();
+        boolean gpsEnabled = false;
+        try {
+            gpsEnabled = locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER);
+        } catch (Exception ignored) {
+        }
+        if (gpsEnabled) {
+            fallbackActive = false;
+            listener.onProviderChanged("GNSS (NavIC Priority)", false);
+            requestGpsUpdates();
+            requestImmediateIndoorFallback();
+            mainHandler.removeCallbacks(fallbackTimeoutTask);
+            if (!hasHardwareGpsFix) {
+                mainHandler.postDelayed(fallbackTimeoutTask, FALLBACK_TIMEOUT_MS);
+            }
+        } else {
+            activateFallbackProvider("Location resumed without GPS hardware");
         }
     }
 

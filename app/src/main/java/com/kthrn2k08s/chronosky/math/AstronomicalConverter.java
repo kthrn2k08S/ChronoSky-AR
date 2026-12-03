@@ -153,6 +153,20 @@ public final class AstronomicalConverter {
     }
 
     /**
+     * Converts Right Ascension (hours) to radians uniformly: (RA_hours * 15.0) deg -> rad.
+     */
+    public static double raHoursToRadians(double raHours) {
+        return Math.toRadians(raHours * 15.0);
+    }
+
+    /**
+     * Converts Declination (degrees) to radians cleanly.
+     */
+    public static double decDegToRadians(double decDeg) {
+        return Math.toRadians(decDeg);
+    }
+
+    /**
      * Allocation-free overload writing [azimuthDeg, elevationDeg] into {@code outAzEl}.
      */
     public static void equatorialToHorizontal(
@@ -165,8 +179,8 @@ public final class AstronomicalConverter {
     ) {
         double gmstRad = computeGmstRad(utcMillis);
         double lstRad = gmstRad + Math.toRadians(observerLonDeg);
-        double raRad = Math.toRadians(raHours * 15.0);
-        double decRad = Math.toRadians(decDeg);
+        double raRad = raHoursToRadians(raHours);
+        double decRad = decDegToRadians(decDeg);
         double latRad = Math.toRadians(observerLatDeg);
 
         double hourAngleRad = lstRad - raRad;

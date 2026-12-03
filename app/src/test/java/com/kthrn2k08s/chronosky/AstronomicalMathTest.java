@@ -1,9 +1,11 @@
 package com.kthrn2k08s.chronosky;
 
+import com.kthrn2k08s.chronosky.domain.CanonicalIauRegistry;
 import com.kthrn2k08s.chronosky.domain.Constellation;
 import com.kthrn2k08s.chronosky.domain.ConstellationArt;
 import com.kthrn2k08s.chronosky.domain.ConstellationArtResolver;
 import com.kthrn2k08s.chronosky.domain.Dso;
+import com.kthrn2k08s.chronosky.domain.FabConstellationLoader;
 import com.kthrn2k08s.chronosky.domain.Moon;
 import com.kthrn2k08s.chronosky.domain.Planet;
 import com.kthrn2k08s.chronosky.domain.Satellite;
@@ -293,11 +295,19 @@ public class AstronomicalMathTest {
         assertTrue(SkyOverlayView.computeMaxVisibleMagnitude(3.5) >= 12.0);
         assertTrue(SkyOverlayView.computeMaxVisibleMagnitude(40.0) > SkyOverlayView.computeMaxVisibleMagnitude(70.0));
 
-        // Bundled Stellarium Western .fab datasets (88/88 art parity) & pre-populated SQLite DB verification
+        // Bundled Stellarium Western .fab datasets (88/88 art + name parity) & pre-populated SQLite DB verification
         File assetDir = quadtreeFile.getParentFile();
         assertEquals(88, countNonEmptyLines(new File(assetDir, "constellationship.fab")));
+        assertEquals(88, countNonEmptyLines(new File(assetDir, "constellation_names.eng.fab")));
         assertEquals(88, countNonEmptyLines(new File(assetDir, "constellationsart.fab")));
         assertTrue(countNonEmptyLines(new File(assetDir, "star_names.fab")) >= 600);
+        assertEquals("ORI", FabConstellationLoader.normalizeIauCode(" ori "));
+        assertEquals("PUP", FabConstellationLoader.normalizeIauCode("Pup"));
+        assertEquals("UMA", FabConstellationLoader.normalizeIauCode("UMa"));
+        assertTrue(readAllText(new File(assetDir, "constellationsart.fab")).contains("Pup argonavis.png"));
+        assertTrue(new File(assetDir, "constellations_art/argonavis.png").exists());
+        assertEquals(Math.PI, AstronomicalConverter.raHoursToRadians(12.0), 1e-6);
+        assertEquals(Math.PI / 2.0, AstronomicalConverter.decDegToRadians(90.0), 1e-6);
         File dbFile = new File(assetDir, "chronosky_astrometrics.db");
         assertTrue("Pre-populated SQLite DB must exist", dbFile.exists() && dbFile.length() > 10_000_000L);
 
@@ -342,5 +352,102 @@ public class AstronomicalMathTest {
             }
         }
         return count;
+    }
+
+    @Test
+    public void testCanonicalRegistryAndPuppisSelection() {
+        // Explicit hardcoded 88-constellation IAU bi-directional registry verification
+        assertEquals(88, CanonicalIauRegistry.size());
+        assertEquals("PUP", CanonicalIauRegistry.toCanonicalIau("Pup"));
+        assertEquals("PUP", CanonicalIauRegistry.toCanonicalIau("PUPPIS"));
+        assertEquals("PUP", CanonicalIauRegistry.toCanonicalIau("  puppis "));
+        assertEquals("PUPPIS", CanonicalIauRegistry.toCanonicalFullName("Pup"));
+        assertEquals("PUPPIS", CanonicalIauRegistry.toCanonicalFullName("PUP"));
+        assertEquals("CAR", CanonicalIauRegistry.toCanonicalIau("Carina"));
+        assertEquals("CARINA", CanonicalIauRegistry.toCanonicalFullName("Car"));
+        assertEquals("VEL", CanonicalIauRegistry.toCanonicalIau("Vela"));
+        assertEquals("VELA", CanonicalIauRegistry.toCanonicalFullName("vel"));
+        assertEquals("CMA", CanonicalIauRegistry.toCanonicalIau("Canis Major"));
+        assertEquals("ORI", CanonicalIauRegistry.toCanonicalIau("Orion"));
+
+        // Replicate boundary-sharing geometry where Carina (index 0) precedes Puppis (index 1)
+        // and both share Naos (HIP 39429: RA 8.0596h, Dec -40.003 deg)
+        Constellation carina = new Constellation(
+                "CAR", "Carina", "CAR", "The Keel",
+                8.698, -63.168, 2.0, "",
+                Arrays.asList(
+                        new Constellation.Node("39429", 8.0596, -40.003), // Naos (shared vertex)
+                        new Constellation.Node("45238", 9.2200, -69.717), // Miaplacidus
+                        new Constellation.Node("30438", 6.3992, -52.696)  // Canopus
+                ),
+                Arrays.asList(
+                        new Constellation.Edge(0, 1),
+                        new Constellation.Edge(1, 2)
+                ),
+                null
+        );
+        Constellation puppis = new Constellation(
+                "PUP", "Puppis", "PUP", "The Stern",
+                7.4629, -37.6327, 2.2, "",
+                Arrays.asList(
+                        new Constellation.Node("39429", 8.0596, -40.003), // Naos (shared vertex)
+                        new Constellation.Node("39757", 8.1256, -24.304), // Rho Puppis
+                        new Constellation.Node("38146", 7.8214, -24.860), // Xi Puppis
+                        new Constellation.Node("35264", 7.2856, -37.097)  // Pi Puppis
+                ),
+                Arrays.asList(
+                        new Constellation.Edge(0, 1),
+                        new Constellation.Edge(1, 2),
+                        new Constellation.Edge(2, 3),
+                        new Constellation.Edge(3, 0)
+                ),
+                null
+        );
+
+        long transitMillis = Instant.parse("2026-01-15T00:00:00Z").toEpochMilli();
+        for (int h = 0; h < 24; h++) {
+            long candidate = transitMillis + h * 3_600_000L;
+            carina.updateHorizontalCoordinates(-38.0, 0.0, 0.0, candidate);
+            puppis.updateHorizontalCoordinates(-38.0, 0.0, 0.0, candidate);
+            if (carina.getElevationDeg() > 20.0 && puppis.getElevationDeg() > 20.0) {
+                transitMillis = candidate;
+                break;
+            }
+        }
+
+        List<Constellation> list = Arrays.asList(carina, puppis);
+        Constellation.Node naosInPuppis = puppis.getNodes().get(0);
+
+        // At shared boundary star Naos, centroid tie-breaker must award focus to Puppis (1), not Carina (0)
+        int atNaos = SkyOverlayView.computeClosestConstellationIndex(
+                list, naosInPuppis.getAzimuthDeg(), naosInPuppis.getElevationDeg(), 16.0, true, null
+        );
+        assertEquals("Puppis must win focus at shared Naos vertex", 1, atNaos);
+
+        // Inside Puppis (center), Puppis must win focus cleanly
+        int atPuppisCenter = SkyOverlayView.computeClosestConstellationIndex(
+                list, puppis.getAzimuthDeg(), puppis.getElevationDeg(), 16.0, true, null
+        );
+        assertEquals("Puppis must win focus at Puppis center", 1, atPuppisCenter);
+
+        // At Carina's centroid, Carina must still win cleanly
+        int atCarinaCenter = SkyOverlayView.computeClosestConstellationIndex(
+                list, carina.getAzimuthDeg(), carina.getElevationDeg(), 16.0, true, null
+        );
+        assertEquals("Carina must win focus at Carina center", 0, atCarinaCenter);
+
+        // From High Arctic (lat = +89 deg), both Carina and Puppis lie completely below 0.0 deg horizon:
+        // Visible Only mode must suppress selection (-1), whereas All-Sky X-Ray mode selects cleanly.
+        carina.updateHorizontalCoordinates(89.0, 0.0, 0.0, transitMillis);
+        puppis.updateHorizontalCoordinates(89.0, 0.0, 0.0, transitMillis);
+        assertTrue(carina.getElevationDeg() < 0.0 && puppis.getElevationDeg() < 0.0);
+        int suppressedVisibleOnly = SkyOverlayView.computeClosestConstellationIndex(
+                list, carina.getAzimuthDeg(), carina.getElevationDeg(), 16.0, true, null
+        );
+        assertEquals("All-below-horizon constellation must be suppressed in Visible Only", -1, suppressedVisibleOnly);
+        int visibleInXray = SkyOverlayView.computeClosestConstellationIndex(
+                list, carina.getAzimuthDeg(), carina.getElevationDeg(), 16.0, false, null
+        );
+        assertEquals("All-Sky X-Ray must still allow below-horizon constellation focus", 0, visibleInXray);
     }
 }

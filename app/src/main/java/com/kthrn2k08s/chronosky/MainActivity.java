@@ -21,6 +21,7 @@ import androidx.activity.EdgeToEdge;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.camera.core.CameraSelector;
 import androidx.camera.core.ImageAnalysis;
@@ -131,6 +132,7 @@ public class MainActivity extends AppCompatActivity {
     private boolean hudVisible = true;
     private boolean onlineModeEnabled = false;
     private boolean locationPromptShown = false;
+    private AlertDialog locationPromptDialog;
     private boolean sensorsActive = false;
 
     private final Runnable propagationTicker = new Runnable() {
@@ -612,6 +614,9 @@ public class MainActivity extends AppCompatActivity {
                 ProcessCameraProvider.getInstance(this);
 
         cameraProviderFuture.addListener(() -> {
+            if (isDestroyed() || isFinishing()) {
+                return;
+            }
             try {
                 ProcessCameraProvider cameraProvider = cameraProviderFuture.get();
                 Preview preview = new Preview.Builder().build();
@@ -644,6 +649,8 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onLocationUpdated(@NonNull GnssFix fix) {
                 latestFix = fix;
+                locationPromptShown = false;
+                dismissLocationPromptDialog();
                 updateMicroTelemetry();
                 propagateCatalog();
             }
@@ -668,6 +675,16 @@ public class MainActivity extends AppCompatActivity {
             public void onLocationServicesDisabled() {
                 runOnUiThread(() -> showEnableLocationModalPrompt());
             }
+
+            @Override
+            public void onLocationServicesResumed() {
+                runOnUiThread(() -> {
+                    locationPromptShown = false;
+                    dismissLocationPromptDialog();
+                    updateMicroTelemetry();
+                    propagateCatalog();
+                });
+            }
         });
 
         orientationFilter.start((rotationMatrix9, azimuthDeg, pitchDeg) -> {
@@ -690,7 +707,7 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         locationPromptShown = true;
-        new MaterialAlertDialogBuilder(this)
+        locationPromptDialog = new MaterialAlertDialogBuilder(this)
                 .setTitle("Enable Location Services")
                 .setMessage("Device Location Services are turned off. Enable GPS & NavIC location services so ChronoSky AR can compute exact Local Sidereal Time and accurate star positions for your sky.")
                 .setCancelable(false)
@@ -702,6 +719,13 @@ public class MainActivity extends AppCompatActivity {
                 })
                 .setNegativeButton("Not Now", (dialog, which) -> dialog.dismiss())
                 .show();
+    }
+
+    private void dismissLocationPromptDialog() {
+        if (locationPromptDialog != null && locationPromptDialog.isShowing()) {
+            locationPromptDialog.dismiss();
+        }
+        locationPromptDialog = null;
     }
 
     private void updateMicroTelemetry() {
@@ -849,6 +873,8 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        dismissLocationPromptDialog();
+        skyOverlayView.releaseResources();
         backgroundExecutor.shutdownNow();
         analysisExecutor.shutdownNow();
     }

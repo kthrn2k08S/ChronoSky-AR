@@ -85,6 +85,13 @@ public final class ConstellationArtResolver {
         if (alias != null) {
             return normalizedAssetMap.get(alias);
         }
+        String canonicalIau = CanonicalIauRegistry.toCanonicalIau(raw);
+        if (!canonicalIau.isEmpty()) {
+            String byIau = ALIAS_MAP.get(canonicalIau.toLowerCase(Locale.US));
+            if (byIau != null) {
+                return normalizedAssetMap.get(byIau);
+            }
+        }
         return null;
     }
 
