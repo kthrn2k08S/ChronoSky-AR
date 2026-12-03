@@ -32,7 +32,7 @@ android {
     }
 
     androidResources {
-        noCompress += listOf("json", "png")
+        noCompress += listOf("json", "png", "bin", "fab")
     }
 }
 

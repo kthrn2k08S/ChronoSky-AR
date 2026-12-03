@@ -2,6 +2,7 @@ package com.kthrn2k08s.chronosky;
 
 import com.kthrn2k08s.chronosky.domain.Constellation;
 import com.kthrn2k08s.chronosky.domain.ConstellationArt;
+import com.kthrn2k08s.chronosky.domain.Dso;
 import com.kthrn2k08s.chronosky.domain.Moon;
 import com.kthrn2k08s.chronosky.domain.Planet;
 import com.kthrn2k08s.chronosky.domain.Satellite;
@@ -9,9 +10,12 @@ import com.kthrn2k08s.chronosky.domain.Star;
 import com.kthrn2k08s.chronosky.domain.Sun;
 import com.kthrn2k08s.chronosky.location.GnssTelemetry;
 import com.kthrn2k08s.chronosky.math.AstronomicalConverter;
+import com.kthrn2k08s.chronosky.spatial.SpatialStarIndex;
 
 import org.junit.Test;
 
+import java.io.File;
+import java.io.FileInputStream;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Collections;
@@ -218,5 +222,57 @@ public class AstronomicalMathTest {
         assertTrue(art.getAnchor1().getAzimuthDeg() >= 0.0 && art.getAnchor1().getAzimuthDeg() < 360.0);
         assertTrue(art.getAnchor2().getAzimuthDeg() >= 0.0 && art.getAnchor2().getAzimuthDeg() < 360.0);
         assertTrue(art.getAnchor3().getAzimuthDeg() >= 0.0 && art.getAnchor3().getAzimuthDeg() < 360.0);
+    }
+
+    @Test
+    public void testRefractionInverseEquatorialAndSpatialQuadtree() throws Exception {
+        // Saemundsson/Bennett true-altitude refraction: ~0.483 deg lift at geometric horizon (h=0)
+        double refractedHorizon = AstronomicalConverter.applyAtmosphericRefraction(0.0);
+        assertEquals(0.483, refractedHorizon, 0.02);
+        assertEquals(45.016, AstronomicalConverter.applyAtmosphericRefraction(45.0), 0.01);
+
+        // Angular separation
+        assertEquals(0.0, AstronomicalConverter.angularSeparationDeg(120.0, 30.0, 120.0, 30.0), 0.001);
+        assertEquals(90.0, AstronomicalConverter.angularSeparationDeg(0.0, 0.0, 90.0, 0.0), 0.001);
+
+        // Equatorial <-> Horizontal round-trip
+        long utc = Instant.parse("2026-12-03T18:00:00Z").toEpochMilli();
+        double lat = 13.0827;
+        double lon = 80.2707;
+        double targetRaH = 6.75248; // Sirius
+        double targetDecDeg = -16.7161;
+        double[] azEl = AstronomicalConverter.equatorialToHorizontal(targetRaH, targetDecDeg, lat, lon, utc);
+        double[] recoveredRaDec = new double[2];
+        AstronomicalConverter.horizontalToEquatorial(azEl[0], azEl[1], lat, lon, utc, recoveredRaDec);
+        assertEquals(targetRaH, recoveredRaDec[0], 0.01);
+        assertEquals(targetDecDeg, recoveredRaDec[1], 0.05);
+
+        // Dso horizontal update
+        Dso m42 = new Dso("dso_m42", "M42 (Orion Nebula)", "NGC 1976", "en", 5.588, -5.39, 4.0, 85.0, "Orion Nebula");
+        m42.updateHorizontalCoordinates(lat, lon, 10.0, utc);
+        assertEquals("Diffuse Nebula", m42.getHumanTypeLabel());
+        assertTrue(m42.getAzimuthDeg() >= 0.0 && m42.getAzimuthDeg() < 360.0);
+
+        // GnssTelemetry status summary
+        GnssTelemetry navic = new GnssTelemetry(18, 12, 3, 2, 7, 2, 0, 0);
+        assertEquals("NavIC Active", navic.formatStatusModeLabel());
+        GnssTelemetry gpsOnly = new GnssTelemetry(12, 8, 0, 0, 8, 0, 0, 0);
+        assertEquals("GPS Fallback", gpsOnly.formatStatusModeLabel());
+
+        // SpatialStarIndex binary quadtree loading & Sirius cone query
+        File quadtreeFile = new File("src/main/assets/star_quadtree.bin");
+        if (!quadtreeFile.exists()) {
+            quadtreeFile = new File("app/src/main/assets/star_quadtree.bin");
+        }
+        assertTrue("star_quadtree.bin should exist", quadtreeFile.exists());
+        try (FileInputStream fis = new FileInputStream(quadtreeFile)) {
+            SpatialStarIndex index = SpatialStarIndex.loadFromStream(fis);
+            assertTrue("Expected 118k+ stars in binary quadtree", index.getNumStars() > 110000);
+            int[] hitBuf = new int[2000];
+            int wideHits = index.queryCone(targetRaH, targetDecDeg, 12.0, 6.0, hitBuf, hitBuf.length);
+            int deepHits = index.queryCone(targetRaH, targetDecDeg, 12.0, 11.5, hitBuf, hitBuf.length);
+            assertTrue("Wide field should find bright stars", wideHits > 5);
+            assertTrue("Deep zoom magnitude LoD should reveal more stars", deepHits > wideHits);
+        }
     }
 }

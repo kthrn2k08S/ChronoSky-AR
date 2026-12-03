@@ -17,6 +17,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialogFragment;
 import com.google.android.material.textfield.TextInputEditText;
 import com.kthrn2k08s.chronosky.R;
 import com.kthrn2k08s.chronosky.domain.CelestialBody;
+import com.kthrn2k08s.chronosky.domain.Dso;
 import com.kthrn2k08s.chronosky.domain.Star;
 
 import java.util.ArrayList;
@@ -123,8 +124,11 @@ public class QuickSearchBottomSheet extends BottomSheetDialogFragment {
                 break;
             }
             if (q.isEmpty()) {
-                // On empty query, show Sun, Moon, Planets, Satellites, Constellations, and named navigation Stars
+                // On empty query, show Sun, Moon, Planets, Satellites, Constellations, Messier highlights, and named Stars
                 if (body instanceof Star && !((Star) body).hasProperName()) {
+                    continue;
+                }
+                if (body instanceof Dso && body.getMagnitude() > 4.5) {
                     continue;
                 }
                 filtered.add(body);

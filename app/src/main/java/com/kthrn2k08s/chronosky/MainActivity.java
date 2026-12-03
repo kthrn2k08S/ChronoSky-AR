@@ -42,8 +42,9 @@ import com.kthrn2k08s.chronosky.location.GnssTelemetry;
 import com.kthrn2k08s.chronosky.location.LocationStrategy;
 import com.kthrn2k08s.chronosky.location.NavicPriorityStrategy;
 import com.kthrn2k08s.chronosky.math.AstronomicalConverter;
-import com.kthrn2k08s.chronosky.sensor.CameraBrightSpotAnalyzer;
 import com.kthrn2k08s.chronosky.sensor.OrientationFilter;
+import com.kthrn2k08s.chronosky.sensor.SkySegmentationAnalyzer;
+import com.kthrn2k08s.chronosky.spatial.SpatialStarIndex;
 import com.kthrn2k08s.chronosky.ui.CelestialDetailBottomSheet;
 import com.kthrn2k08s.chronosky.ui.QuickSearchBottomSheet;
 import com.kthrn2k08s.chronosky.ui.SkyOverlayView;
@@ -95,7 +96,7 @@ public class MainActivity extends AppCompatActivity {
 
     private LocationStrategy locationStrategy;
     private OrientationFilter orientationFilter;
-    private CameraBrightSpotAnalyzer brightSpotAnalyzer;
+    private SkySegmentationAnalyzer skySegmentationAnalyzer;
     private final ExecutorService backgroundExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService analysisExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -147,7 +148,9 @@ public class MainActivity extends AppCompatActivity {
 
         locationStrategy = new NavicPriorityStrategy(this);
         orientationFilter = new OrientationFilter(this);
-        brightSpotAnalyzer = new CameraBrightSpotAnalyzer(points -> skyOverlayView.setBrightSpots(points));
+        skySegmentationAnalyzer = new SkySegmentationAnalyzer((maskBitmap, openSkyFraction) ->
+                skyOverlayView.setSkyOcclusionMask(maskBitmap)
+        );
 
         if (savedInstanceState != null) {
             restoreUiState(savedInstanceState);
@@ -233,6 +236,12 @@ public class MainActivity extends AppCompatActivity {
     private void setupInteractions() {
         skyOverlayView.setOnCelestialBodyClickListener(this::openCelestialDetailSheet);
         skyOverlayView.setOnEmptySpaceTapListener(this::toggleHudVisibility);
+        skyOverlayView.setOnFovChangedListener((verticalFovDeg, maxVisibleMag) -> {
+            skySegmentationAnalyzer.updateCameraOrientation(
+                    latestElevationDeg, (float) verticalFovDeg
+            );
+            updateMicroTelemetry();
+        });
 
         skyOverlayView.setOnCrosshairLockListener(lockedBody -> {
             currentLockedBody = lockedBody;
@@ -317,7 +326,7 @@ public class MainActivity extends AppCompatActivity {
         }
         this.visibleOnlyMode = visibleOnly;
         skyOverlayView.setVisibleOnlyMode(visibleOnly);
-        brightSpotAnalyzer.setEnabled(visibleOnly);
+        skySegmentationAnalyzer.setEnabled(visibleOnly && !skyDomeEnabled);
         applyModeToggleStyling();
     }
 
@@ -343,6 +352,9 @@ public class MainActivity extends AppCompatActivity {
     private void applySkyDomeState() {
         skyOverlayView.setSkyDomeEnabled(skyDomeEnabled);
         cameraPreviewView.setVisibility(skyDomeEnabled ? View.GONE : View.VISIBLE);
+        if (skySegmentationAnalyzer != null) {
+            skySegmentationAnalyzer.setEnabled(visibleOnlyMode && !skyDomeEnabled);
+        }
         btnSkyDomeToggle.setAlpha(skyDomeEnabled ? 1.0f : 0.65f);
     }
 
@@ -385,7 +397,7 @@ public class MainActivity extends AppCompatActivity {
                 chipPlanets.isChecked(),
                 chipSatellites.isChecked()
         );
-        brightSpotAnalyzer.setEnabled(visibleOnlyMode);
+        skySegmentationAnalyzer.setEnabled(visibleOnlyMode && !skyDomeEnabled);
         applyModeToggleStyling();
         applySkyDomeState();
         applyRedLightState();
@@ -449,9 +461,11 @@ public class MainActivity extends AppCompatActivity {
     private void loadLocalCatalogs() {
         backgroundExecutor.execute(() -> {
             try {
+                SpatialStarIndex starIndex = SpatialStarIndex.loadFromAssets(getApplicationContext().getAssets());
                 List<CelestialBody> loaded = CelestialFactory.loadAllCatalogs(getApplicationContext());
                 runOnUiThread(() -> {
                     catalog = loaded;
+                    skyOverlayView.setSpatialStarIndex(starIndex);
                     skyOverlayView.setCelestialBodies(catalog);
                     if (pendingGuidedTargetId != null) {
                         for (CelestialBody b : catalog) {
@@ -503,7 +517,7 @@ public class MainActivity extends AppCompatActivity {
                 ImageAnalysis imageAnalysis = new ImageAnalysis.Builder()
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build();
-                imageAnalysis.setAnalyzer(analysisExecutor, brightSpotAnalyzer);
+                imageAnalysis.setAnalyzer(analysisExecutor, skySegmentationAnalyzer);
 
                 cameraProvider.unbindAll();
                 cameraProvider.bindToLifecycle(
@@ -553,6 +567,9 @@ public class MainActivity extends AppCompatActivity {
             latestAzimuthDeg = azimuthDeg;
             latestElevationDeg = pitchDeg;
             hasOrientationReadout = true;
+            skySegmentationAnalyzer.updateCameraOrientation(
+                    pitchDeg, (float) skyOverlayView.getVerticalFovDeg()
+            );
             updateMicroTelemetry();
         });
 
@@ -561,17 +578,19 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void updateMicroTelemetry() {
+        double fov = skyOverlayView.getVerticalFovDeg();
         if (hasOrientationReadout) {
             String cardinal = AstronomicalConverter.azimuthToCardinal(latestAzimuthDeg);
             tvCompassTelemetry.setText(String.format(
                     Locale.US,
-                    "AZ %03.0f° %s • EL %+03.0f°",
+                    "AZ %03.0f° %s • EL %+03.0f° • FOV %.0f°",
                     latestAzimuthDeg,
                     cardinal,
-                    latestElevationDeg
+                    latestElevationDeg,
+                    fov
             ));
         } else {
-            tvCompassTelemetry.setText("AZ ---° • EL ---°");
+            tvCompassTelemetry.setText(String.format(Locale.US, "AZ ---° • EL ---° • FOV %.0f°", fov));
         }
     }
 
@@ -591,6 +610,12 @@ public class MainActivity extends AppCompatActivity {
 
     private void showGnssDetailsDialog() {
         StringBuilder msg = new StringBuilder();
+        double fov = skyOverlayView.getVerticalFovDeg();
+        double maxMag = SkyOverlayView.computeMaxVisibleMagnitude(fov);
+
+        if (latestTelemetry != null) {
+            msg.append(String.format(Locale.US, "Status    : %s\n", latestTelemetry.formatStatusModeLabel()));
+        }
         if (latestFix != null) {
             double lat = latestFix.getLatitudeDeg();
             double lon = latestFix.getLongitudeDeg();
@@ -607,6 +632,14 @@ public class MainActivity extends AppCompatActivity {
             msg.append("Location  : Acquiring Fix…\nFallback  : ").append(activeFallbackAgent).append("\n");
         }
 
+        msg.append(String.format(
+                Locale.US,
+                "Sensors   : %s\nOptics    : FOV %.1f° (Limiting Mag %.1f)\n",
+                orientationFilter.getCalibrationLabel(),
+                fov,
+                maxMag
+        ));
+
         msg.append("\nConstellations:\n");
         if (latestTelemetry != null) {
             msg.append(latestTelemetry.formatDetailedBreakdown());
@@ -615,7 +648,7 @@ public class MainActivity extends AppCompatActivity {
         }
 
         new MaterialAlertDialogBuilder(this)
-                .setTitle("Live GNSS & NavIC Telemetry")
+                .setTitle("Live GNSS, NavIC & Optics Telemetry")
                 .setMessage(msg.toString())
                 .setPositiveButton("Close", null)
                 .show();

@@ -8,6 +8,7 @@ public abstract class CelestialBody {
     public enum BodyType {
         STAR,
         CONSTELLATION,
+        DSO,
         SATELLITE,
         PLANET,
         SUN,

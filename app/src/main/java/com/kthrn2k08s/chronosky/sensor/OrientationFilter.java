@@ -34,6 +34,7 @@ public class OrientationFilter implements SensorEventListener {
     private boolean hasAccel = false;
     private boolean hasMag = false;
     private boolean initialized = false;
+    private volatile int lastAccuracy = SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM;
     private Listener listener;
 
     public OrientationFilter(@NonNull Context context) {
@@ -101,7 +102,20 @@ public class OrientationFilter implements SensorEventListener {
 
     @Override
     public void onAccuracyChanged(Sensor sensor, int accuracy) {
-        // No-op
+        this.lastAccuracy = accuracy;
+    }
+
+    public String getCalibrationLabel() {
+        switch (lastAccuracy) {
+            case SensorManager.SENSOR_STATUS_ACCURACY_HIGH:
+                return "High Accuracy";
+            case SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM:
+                return "Medium Accuracy";
+            case SensorManager.SENSOR_STATUS_ACCURACY_LOW:
+                return "Low (Move phone in figure-8)";
+            default:
+                return "Uncalibrated (Move phone in figure-8)";
+        }
     }
 
     private void applyLowPassAndDispatch() {

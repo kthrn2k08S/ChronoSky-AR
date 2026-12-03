@@ -25,6 +25,100 @@ public final class AstronomicalConverter {
     }
 
     /**
+     * Applies Bennett's empirical atmospheric refraction correction to true geometric elevation.
+     * Adds up to ~0.57 deg near the horizon so celestial objects visually align with the real sky.
+     */
+    public static double applyAtmosphericRefraction(double trueElevationDeg) {
+        if (trueElevationDeg < -2.0) {
+            return trueElevationDeg;
+        }
+        double h = Math.max(-1.0, trueElevationDeg);
+        double argDeg = h + 10.3 / (h + 5.11);
+        double rArcmin = 1.02 / Math.tan(Math.toRadians(argDeg));
+        if (trueElevationDeg < -1.0) {
+            // Smooth fade between -1 deg and -2 deg
+            double t = trueElevationDeg + 2.0;
+            rArcmin *= t;
+        }
+        return trueElevationDeg + Math.max(0.0, rArcmin / 60.0);
+    }
+
+    /**
+     * Computes great-circle angular separation in degrees [0, 180] between two horizontal directions.
+     */
+    public static double angularSeparationDeg(double az1Deg, double el1Deg, double az2Deg, double el2Deg) {
+        double az1 = Math.toRadians(az1Deg);
+        double el1 = Math.toRadians(el1Deg);
+        double az2 = Math.toRadians(az2Deg);
+        double el2 = Math.toRadians(el2Deg);
+        double cosSep = Math.sin(el1) * Math.sin(el2)
+                + Math.cos(el1) * Math.cos(el2) * Math.cos(az1 - az2);
+        cosSep = Math.max(-1.0, Math.min(1.0, cosSep));
+        return Math.toDegrees(Math.acos(cosSep));
+    }
+
+    /**
+     * Extracts camera center Horizontal direction [azimuthDeg, elevationDeg] from Android's
+     * world-to-device 3x3 rotation matrix (rear camera looks along -Z in device coordinates).
+     */
+    public static boolean cameraCenterToHorizontal(float[] rotationMatrix9, double[] outAzEl) {
+        if (rotationMatrix9 == null || rotationMatrix9.length < 9 || outAzEl == null || outAzEl.length < 2) {
+            return false;
+        }
+        double wx = -rotationMatrix9[2];
+        double wy = -rotationMatrix9[5];
+        double wz = -rotationMatrix9[8];
+        double norm = Math.sqrt(wx * wx + wy * wy + wz * wz);
+        if (norm < 1e-6) {
+            return false;
+        }
+        wx /= norm;
+        wy /= norm;
+        wz /= norm;
+        double elDeg = Math.toDegrees(Math.asin(Math.max(-1.0, Math.min(1.0, wz))));
+        double azDeg = (Math.toDegrees(Math.atan2(wx, wy)) + 360.0) % 360.0;
+        outAzEl[0] = azDeg;
+        outAzEl[1] = elDeg;
+        return true;
+    }
+
+    /**
+     * Inverse transform from Horizontal [azimuthDeg, elevationDeg] back to Equatorial
+     * [raHours, decDeg] for SpatialStarIndex cone queries.
+     */
+    public static void horizontalToEquatorial(
+            double azimuthDeg,
+            double elevationDeg,
+            double observerLatDeg,
+            double observerLonDeg,
+            long utcMillis,
+            double[] outRaHoursDecDeg
+    ) {
+        double azRad = Math.toRadians(azimuthDeg);
+        double elRad = Math.toRadians(elevationDeg);
+        double latRad = Math.toRadians(observerLatDeg);
+
+        double cosEl = Math.cos(elRad);
+        double wx = cosEl * Math.sin(azRad);
+        double wy = cosEl * Math.cos(azRad);
+        double wz = Math.sin(elRad);
+
+        double sinLat = Math.sin(latRad);
+        double cosLat = Math.cos(latRad);
+
+        double sinDec = wz * sinLat + wy * cosLat;
+        sinDec = Math.max(-1.0, Math.min(1.0, sinDec));
+        double decDeg = Math.toDegrees(Math.asin(sinDec));
+
+        double haRad = Math.atan2(-wx, wz * cosLat - wy * sinLat);
+        double lstRad = computeGmstRad(utcMillis) + Math.toRadians(observerLonDeg);
+        double raDeg = ((Math.toDegrees(lstRad - haRad) % 360.0) + 360.0) % 360.0;
+
+        outRaHoursDecDeg[0] = raDeg / 15.0;
+        outRaHoursDecDeg[1] = decDeg;
+    }
+
+    /**
      * Computes Julian Date from UTC epoch milliseconds.
      */
     public static double toJulianDate(long utcMillis) {

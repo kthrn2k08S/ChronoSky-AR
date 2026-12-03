@@ -26,6 +26,7 @@ import java.util.List;
 public final class CelestialFactory {
 
     private static final String STARS_ASSET = "stars.json";
+    private static final String DSO_ASSET = "dso.json";
     private static final String CONSTELLATIONS_WESTERN_ASSET = "constellations_western.json";
     private static final String SATELLITES_ASSET = "satellites.json";
     private static final String PLANETS_ASSET = "planets.json";
@@ -35,9 +36,10 @@ public final class CelestialFactory {
 
     public static List<CelestialBody> loadAllCatalogs(Context context) throws IOException, JSONException {
         AssetManager assets = context.getAssets();
-        List<CelestialBody> catalog = new ArrayList<>(10000);
+        List<CelestialBody> catalog = new ArrayList<>(14000);
         catalog.addAll(loadConstellations(assets));
         catalog.addAll(loadStars(assets));
+        catalog.addAll(loadDsos(assets));
         catalog.addAll(loadPlanets(assets));
         catalog.addAll(loadSatellites(assets));
         catalog.add(new Sun());
@@ -310,6 +312,72 @@ public final class CelestialFactory {
         return new ConstellationArt(
                 file, width, height, anchors.get(0), anchors.get(1), anchors.get(2)
         );
+    }
+
+    public static List<Dso> loadDsos(AssetManager assets) throws IOException {
+        List<Dso> dsos = new ArrayList<>(3500);
+        try (InputStream is = assets.open(DSO_ASSET);
+             JsonReader reader = new JsonReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+            reader.beginArray();
+            while (reader.hasNext()) {
+                String id = "";
+                String name = "";
+                String designation = "";
+                String dsoType = "dso";
+                double raHours = 0.0;
+                double decDeg = 0.0;
+                double magnitude = 9.5;
+                double sizeArcmin = 10.0;
+                String description = "";
+
+                reader.beginObject();
+                while (reader.hasNext()) {
+                    String key = reader.nextName();
+                    if (reader.peek() == JsonToken.NULL) {
+                        reader.skipValue();
+                        continue;
+                    }
+                    switch (key) {
+                        case "id":
+                            id = reader.nextString();
+                            break;
+                        case "name":
+                            name = reader.nextString();
+                            break;
+                        case "designation":
+                            designation = reader.nextString();
+                            break;
+                        case "dsoType":
+                            dsoType = reader.nextString();
+                            break;
+                        case "raHours":
+                            raHours = reader.nextDouble();
+                            break;
+                        case "decDeg":
+                            decDeg = reader.nextDouble();
+                            break;
+                        case "magnitude":
+                            magnitude = reader.nextDouble();
+                            break;
+                        case "sizeArcmin":
+                            sizeArcmin = reader.nextDouble();
+                            break;
+                        case "description":
+                            description = reader.nextString();
+                            break;
+                        default:
+                            reader.skipValue();
+                            break;
+                    }
+                }
+                reader.endObject();
+                if (!id.isEmpty()) {
+                    dsos.add(new Dso(id, name, designation, dsoType, raHours, decDeg, magnitude, sizeArcmin, description));
+                }
+            }
+            reader.endArray();
+        }
+        return dsos;
     }
 
     public static List<Planet> loadPlanets(AssetManager assets) throws IOException, JSONException {

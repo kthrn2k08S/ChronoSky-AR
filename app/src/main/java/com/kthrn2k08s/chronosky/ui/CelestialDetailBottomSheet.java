@@ -15,6 +15,7 @@ import com.google.android.material.button.MaterialButton;
 import com.kthrn2k08s.chronosky.R;
 import com.kthrn2k08s.chronosky.domain.CelestialBody;
 import com.kthrn2k08s.chronosky.domain.Constellation;
+import com.kthrn2k08s.chronosky.domain.Dso;
 import com.kthrn2k08s.chronosky.domain.Moon;
 import com.kthrn2k08s.chronosky.domain.Planet;
 import com.kthrn2k08s.chronosky.domain.Satellite;
@@ -84,6 +85,15 @@ public class CelestialDetailBottomSheet extends BottomSheetDialogFragment {
                     Locale.US,
                     "Center RA       : %.2f h\nCenter Dec      : %+.2f°\nPrimary Stars   : %d nodes\nStick Segments  : %d edges",
                     c.getCenterRaHours(), c.getCenterDecDeg(), c.getNodes().size(), c.getEdges().size()
+            ));
+        } else if (body instanceof Dso) {
+            Dso dso = (Dso) body;
+            args.putString(ARG_SUBTITLE, dso.getDesignation() + " • " + dso.getHumanTypeLabel());
+            args.putString(ARG_HEADER, "DEEP SKY ASTROMETRY");
+            args.putString(ARG_METRICS, String.format(
+                    Locale.US,
+                    "Right Ascension : %.4f h\nDeclination     : %+.4f°\nAngular Size    : %.1f arcmin\nCatalog ID      : %s",
+                    dso.getRaHours(), dso.getDecDeg(), dso.getSizeArcmin(), dso.getDesignation()
             ));
         } else if (body instanceof Planet) {
             Planet p = (Planet) body;

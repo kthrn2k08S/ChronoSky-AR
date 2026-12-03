@@ -73,6 +73,16 @@ public final class GnssTelemetry {
         return navicLockedCount > 0 || navicSignalCount > 0;
     }
 
+    public String formatStatusModeLabel() {
+        if (isNavicDetected()) {
+            return "NavIC Active";
+        }
+        if (gpsCount > 0 || totalUsedInFix > 0 || totalVisibleSatellites > 0) {
+            return "GPS Fallback";
+        }
+        return "Acquiring Signal";
+    }
+
     public int getNavicDisplayCount() {
         return Math.max(navicLockedCount, navicSignalCount);
     }
