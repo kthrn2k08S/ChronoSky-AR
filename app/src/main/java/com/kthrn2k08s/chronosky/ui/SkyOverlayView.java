@@ -1,6 +1,7 @@
 package com.kthrn2k08s.chronosky.ui;
 
 import android.content.Context;
+import android.graphics.BlurMaskFilter;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.DashPathEffect;
@@ -69,10 +70,12 @@ public class SkyOverlayView extends View {
     private final Paint cardinalPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint silhouetteFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint silhouetteStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint constellationGlowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint constellationLinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint constellationNodePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint starGlowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint starCorePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint starSpikePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint planetGlowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint planetCorePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint planetRingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -155,19 +158,30 @@ public class SkyOverlayView extends View {
         silhouetteStrokePaint.setStyle(Paint.Style.STROKE);
         silhouetteStrokePaint.setStrokeWidth(1f * density);
 
-        // 3dp bright cyan stroke backed by soft drop shadow
+        // Dual-pass constellation stroke: soft blurred outer glow + crisp inner hairline
+        constellationGlowPaint.setStyle(Paint.Style.STROKE);
+        constellationGlowPaint.setStrokeWidth(6.5f * density);
+        constellationGlowPaint.setStrokeCap(Paint.Cap.ROUND);
+        constellationGlowPaint.setStrokeJoin(Paint.Join.ROUND);
+        constellationGlowPaint.setMaskFilter(new BlurMaskFilter(6f * density, BlurMaskFilter.Blur.NORMAL));
+
         constellationLinePaint.setStyle(Paint.Style.STROKE);
-        constellationLinePaint.setStrokeWidth(3.0f * density);
+        constellationLinePaint.setStrokeWidth(1.8f * density);
         constellationLinePaint.setStrokeCap(Paint.Cap.ROUND);
         constellationLinePaint.setStrokeJoin(Paint.Join.ROUND);
-        constellationLinePaint.setShadowLayer(7f * density, 0f, 2f * density, Color.argb(210, 0, 0, 0));
 
         constellationNodePaint.setStyle(Paint.Style.FILL);
+
+        // Multi-pass star glow: pre-allocated BlurMaskFilter for 60fps zero-GC rendering
         starGlowPaint.setStyle(Paint.Style.FILL);
+        starGlowPaint.setMaskFilter(new BlurMaskFilter(8f * density, BlurMaskFilter.Blur.NORMAL));
         starCorePaint.setStyle(Paint.Style.FILL);
-        starCorePaint.setShadowLayer(4f * density, 0f, 0f, Color.argb(220, 0, 0, 0));
+        starSpikePaint.setStyle(Paint.Style.STROKE);
+        starSpikePaint.setStrokeWidth(1.0f * density);
+        starSpikePaint.setStrokeCap(Paint.Cap.ROUND);
 
         planetGlowPaint.setStyle(Paint.Style.FILL);
+        planetGlowPaint.setMaskFilter(new BlurMaskFilter(9f * density, BlurMaskFilter.Blur.NORMAL));
         planetCorePaint.setStyle(Paint.Style.FILL);
         planetCorePaint.setShadowLayer(5f * density, 0f, 0f, Color.argb(220, 0, 0, 0));
         planetRingPaint.setStyle(Paint.Style.STROKE);
@@ -351,11 +365,13 @@ public class SkyOverlayView extends View {
             gridPaint.setColor(Color.argb(70, 220, 38, 38));
             eclipticPaint.setColor(Color.argb(110, 239, 68, 68));
             cardinalPaint.setColor(Color.argb(200, 239, 68, 68));
-            silhouetteFillPaint.setColor(Color.argb(22, 239, 68, 68));
-            silhouetteStrokePaint.setColor(Color.argb(55, 239, 68, 68));
-            constellationLinePaint.setColor(Color.argb(200, 239, 68, 68));
-            constellationNodePaint.setColor(Color.rgb(248, 113, 113));
+            silhouetteFillPaint.setColor(Color.argb(20, 239, 68, 68));
+            silhouetteStrokePaint.setColor(Color.argb(50, 239, 68, 68));
+            constellationGlowPaint.setColor(Color.argb(95, 239, 68, 68));
+            constellationLinePaint.setColor(Color.argb(220, 248, 113, 113));
+            constellationNodePaint.setColor(Color.rgb(254, 202, 202));
             starCorePaint.setColor(Color.rgb(254, 202, 202));
+            starSpikePaint.setColor(Color.argb(140, 248, 113, 113));
             belowHorizonRingPaint.setColor(Color.argb(130, 185, 28, 28));
             reticlePaint.setColor(Color.argb(130, 239, 68, 68));
             lockBracketPaint.setColor(Color.rgb(239, 68, 68));
@@ -366,11 +382,13 @@ public class SkyOverlayView extends View {
             gridPaint.setColor(Color.argb(60, 56, 189, 248));
             eclipticPaint.setColor(Color.argb(135, 250, 204, 21));
             cardinalPaint.setColor(Color.argb(195, 56, 189, 248));
-            silhouetteFillPaint.setColor(Color.argb(28, 56, 189, 248));
-            silhouetteStrokePaint.setColor(Color.argb(65, 56, 189, 248));
-            constellationLinePaint.setColor(Color.argb(230, 34, 211, 238));
+            silhouetteFillPaint.setColor(Color.argb(24, 56, 189, 248));
+            silhouetteStrokePaint.setColor(Color.argb(60, 56, 189, 248));
+            constellationGlowPaint.setColor(Color.argb(115, 34, 211, 238));
+            constellationLinePaint.setColor(Color.argb(235, 165, 243, 252));
             constellationNodePaint.setColor(Color.rgb(255, 255, 255));
             starCorePaint.setColor(Color.rgb(255, 255, 255));
+            starSpikePaint.setColor(Color.argb(165, 224, 242, 254));
             belowHorizonRingPaint.setColor(Color.argb(145, 148, 163, 184));
             reticlePaint.setColor(Color.argb(100, 241, 245, 249));
             lockBracketPaint.setColor(Color.rgb(34, 211, 238));
@@ -490,8 +508,9 @@ public class SkyOverlayView extends View {
             canvas.drawPath(silhouettePath, silhouetteStrokePaint);
         }
 
-        // 2. Constellation stick figure (3dp bright cyan stroke with drop shadow)
-        // Strictly cull lines if BOTH endpoint stars are underground (never draw below-horizon dashed lines)
+        // 2. Dual-pass glowing constellation asterism lines:
+        //    Pass 1: soft blurred outer glow | Pass 2: crisp inner hairline
+        // Strictly cull lines if BOTH endpoint stars are underground
         float density = getResources().getDisplayMetrics().density;
         for (Constellation.Edge edge : c.getEdges()) {
             Constellation.Node n1 = nodes.get(edge.getFromIndex());
@@ -511,6 +530,7 @@ public class SkyOverlayView extends View {
                     DEFAULT_VERTICAL_FOV_DEG, scratchXy2
             );
             if (v1 && v2) {
+                canvas.drawLine(scratchXy[0], scratchXy[1], scratchXy2[0], scratchXy2[1], constellationGlowPaint);
                 canvas.drawLine(scratchXy[0], scratchXy[1], scratchXy2[0], scratchXy2[1], constellationLinePaint);
             }
         }
@@ -565,13 +585,36 @@ public class SkyOverlayView extends View {
         }
 
         float density = getResources().getDisplayMetrics().density;
-        float magScale = (float) Math.max(1.8, 5.2 - star.getMagnitude());
-        float coreRadius = magScale * density;
+        // Scale radius and luminous brightness from apparent magnitude (-1.5 .. +3.5)
+        float magFactor = (float) Math.max(0.25, Math.min(1.0, (4.0 - star.getMagnitude()) / 5.5));
+        float coreRadius = (1.6f + 3.4f * magFactor) * density;
 
         if (aboveHorizon) {
-            starGlowPaint.setColor(redLightMode ? Color.argb(80, 239, 68, 68) : getSpectralGlowColor(star.getSpectralType()));
-            canvas.drawCircle(x, y, coreRadius * 2.1f, starGlowPaint);
+            int spectralColor = redLightMode
+                    ? Color.rgb(239, 68, 68)
+                    : getSpectralBaseColor(star.getSpectralType());
+            int glowAlpha = Math.round(105 + 145 * magFactor);
+            starGlowPaint.setColor(Color.argb(
+                    glowAlpha,
+                    Color.red(spectralColor),
+                    Color.green(spectralColor),
+                    Color.blue(spectralColor)
+            ));
+
+            // Pass 1: Blurred spectral outer halo
+            canvas.drawCircle(x, y, coreRadius * 2.5f, starGlowPaint);
+
+            // Pass 2: Crisp luminous core scaled by magnitude
+            int coreAlpha = Math.round(185 + 70 * magFactor);
+            starCorePaint.setAlpha(coreAlpha);
             canvas.drawCircle(x, y, coreRadius, starCorePaint);
+
+            // Pass 3: Subtle 4-point diffraction spikes on bright first-magnitude stars
+            if (star.getMagnitude() < 1.2) {
+                float spikeLen = coreRadius * 2.6f;
+                canvas.drawLine(x - spikeLen, y, x + spikeLen, y, starSpikePaint);
+                canvas.drawLine(x, y - spikeLen, x, y + spikeLen, starSpikePaint);
+            }
         } else {
             canvas.drawCircle(x, y, coreRadius + 2f * density, belowHorizonRingPaint);
         }
@@ -851,25 +894,25 @@ public class SkyOverlayView extends View {
         return false;
     }
 
-    private static int getSpectralGlowColor(String spectralType) {
+    private static int getSpectralBaseColor(String spectralType) {
         if (spectralType == null || spectralType.isEmpty()) {
-            return Color.argb(70, 56, 189, 248);
+            return Color.rgb(125, 211, 252);
         }
         char c = Character.toUpperCase(spectralType.charAt(0));
         switch (c) {
             case 'O':
             case 'B':
-                return Color.argb(80, 96, 165, 250);
+                return Color.rgb(96, 165, 250);   // Hot blue-white
             case 'A':
-                return Color.argb(80, 224, 242, 254);
+                return Color.rgb(224, 242, 254);  // Luminous ice-white
             case 'F':
             case 'G':
-                return Color.argb(80, 253, 224, 71);
+                return Color.rgb(253, 224, 71);   // Solar gold-white
             case 'K':
             case 'M':
-                return Color.argb(80, 251, 146, 60);
+                return Color.rgb(251, 146, 60);   // Amber-crimson giant
             default:
-                return Color.argb(70, 56, 189, 248);
+                return Color.rgb(125, 211, 252);
         }
     }
 

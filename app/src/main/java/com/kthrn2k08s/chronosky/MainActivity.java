@@ -350,6 +350,12 @@ public class MainActivity extends AppCompatActivity {
 
     private void applyAllUiStates() {
         skyOverlayView.setVisibleOnlyMode(visibleOnlyMode);
+        skyOverlayView.setLayerVisibility(
+                chipStars.isChecked(),
+                chipConstellations.isChecked(),
+                chipPlanets.isChecked(),
+                chipSatellites.isChecked()
+        );
         brightSpotAnalyzer.setEnabled(visibleOnlyMode);
         applyModeToggleStyling();
         applyRedLightState();
