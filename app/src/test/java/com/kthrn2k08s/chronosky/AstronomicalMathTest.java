@@ -186,23 +186,18 @@ public class AstronomicalMathTest {
         assertTrue(sun.isVisibleAboveHorizon()); // Local noon-ish in Chennai
 
         Constellation tri = new Constellation(
-                "const_tri", "Triangulum", "Tri", 2.2, 31.5, 3.0, "The Triangle",
+                "const_tri", "Triangulum", "Tri", "Triangle", 2.2, 31.5, 3.0, "The Triangle",
                 Arrays.asList(
                         new Constellation.Node("n0", 2.159, 34.987),
                         new Constellation.Node("n1", 1.885, 29.579),
                         new Constellation.Node("n2", 2.289, 33.847)
                 ),
                 Collections.singletonList(new Constellation.Edge(0, 1)),
-                Arrays.asList(
-                        new Constellation.Node("b0", 1.8, 28.0),
-                        new Constellation.Node("b1", 2.4, 28.0),
-                        new Constellation.Node("b2", 2.4, 36.0),
-                        new Constellation.Node("b3", 1.8, 36.0)
-                )
+                null
         );
         tri.updateHorizontalCoordinates(13.0827, 80.2707, 10.0, decUtc);
-        assertEquals(4, tri.getBoundary().size());
-        assertTrue(tri.getBoundary().get(0).getAzimuthDeg() >= 0.0);
+        assertEquals(3, tri.getNodes().size());
+        assertTrue(tri.getNodes().get(0).getAzimuthDeg() >= 0.0);
     }
 
     @Test
@@ -214,12 +209,14 @@ public class AstronomicalMathTest {
         assertTrue(moon.getAzimuthDeg() >= 0.0 && moon.getAzimuthDeg() < 360.0);
 
         ConstellationArt art = new ConstellationArt(
-                "Ori", 5.9195, 7.4071, 5.2423, -8.2016,
-                370f, 260f, 630f, 860f,
-                "M 480,140 C 520,120 560,150 550,195 Z"
+                "constellations_art/orion.png", 512, 512,
+                new ConstellationArt.Anchor(27989, 145f, 180f, 5.9195, 7.4071),
+                new ConstellationArt.Anchor(24436, 355f, 430f, 5.2423, -8.2016),
+                new ConstellationArt.Anchor(25336, 310f, 175f, 5.4189, 6.3497)
         );
         art.updateAnchorHorizontalCoordinates(13.0827, 80.2707, utcMillis);
-        assertTrue(art.getAnchor1AzimuthDeg() >= 0.0 && art.getAnchor1AzimuthDeg() < 360.0);
-        assertTrue(art.getAnchor2AzimuthDeg() >= 0.0 && art.getAnchor2AzimuthDeg() < 360.0);
+        assertTrue(art.getAnchor1().getAzimuthDeg() >= 0.0 && art.getAnchor1().getAzimuthDeg() < 360.0);
+        assertTrue(art.getAnchor2().getAzimuthDeg() >= 0.0 && art.getAnchor2().getAzimuthDeg() < 360.0);
+        assertTrue(art.getAnchor3().getAzimuthDeg() >= 0.0 && art.getAnchor3().getAzimuthDeg() < 360.0);
     }
 }

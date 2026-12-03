@@ -1,17 +1,24 @@
 package com.kthrn2k08s.chronosky.ui;
 
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.BlurMaskFilter;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.DashPathEffect;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PointF;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
 import android.graphics.Shader;
 import android.util.AttributeSet;
+import android.util.LruCache;
 import android.view.MotionEvent;
 import android.view.View;
 
@@ -28,21 +35,25 @@ import com.kthrn2k08s.chronosky.domain.Star;
 import com.kthrn2k08s.chronosky.domain.Sun;
 import com.kthrn2k08s.chronosky.math.AstronomicalConverter;
 
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Custom AR & Opaque Planetarium Sky Dome View rendered over CameraX PreviewView.
- * Supports:
- * - Opaque Sky Dome mode with pitch/roll-aligned horizon atmospheric gradient (Daytime & Nighttime)
- * - 2-Point Anchor Matrix projection for illustrated cubic-Bezier silhouettes across all 88 IAU constellations
+ * Features:
+ * - Official Stellarium Western constellation PNG artwork warped via 3-point HIP Matrix.setPolyToPoly
+ *   with LRU Bitmap caching (inSampleSize) and PorterDuff.Mode.SCREEN shading
  * - Dual-pass glowing constellation asterism lines
- * - Independent 9,400+ naked-eye starfield scaled by magnitude and spectral class with FOV LOD
- * - Multi-layered golden solar corona along the ecliptic
+ * - Independent 9,400+ starfield scaled by apparent magnitude and spectral class
+ * - Opaque Sky Dome mode with pitch/roll-aligned ~14° horizon LinearGradient (Daytime & Nighttime)
+ * - Multi-layered warm golden solar corona along the ecliptic
  * - Orbital trajectory arcs, Crosshair Auto-Lock, Target Finder Arrow, and Astronomer Red-Light Mode
  */
 public class SkyOverlayView extends View {
@@ -72,6 +83,7 @@ public class SkyOverlayView extends View {
     }
 
     private static final double DEFAULT_VERTICAL_FOV_DEG = 60.0;
+    private static final int MAX_ART_DIMENSION_PX = 512;
     private static final String[] CARDINALS = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
 
     private final Paint gridPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -81,8 +93,8 @@ public class SkyOverlayView extends View {
     private final Paint sunCoronaInnerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint sunCorePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint cardinalPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint silhouetteFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint silhouetteStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint artScreenPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Paint artCameraPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint constellationGlowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint constellationLinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint constellationNodePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -106,16 +118,19 @@ public class SkyOverlayView extends View {
     private final float[] rotationMatrix = new float[9];
     private final float[] scratchXy = new float[2];
     private final float[] scratchXy2 = new float[2];
-    private final float[] anchorSrc = new float[4];
-    private final float[] anchorDst = new float[4];
+    private final float[] scratchXy3 = new float[2];
+    private final float[] anchorSrc = new float[6];
+    private final float[] anchorDst = new float[6];
     private final Matrix artMatrix = new Matrix();
-    private final Path transformedArtPath = new Path();
     private final Path diamondPath = new Path();
     private final Path arrowPath = new Path();
     private final List<RenderedTarget> hitTargets = new ArrayList<>();
-    private final Map<String, Path> cachedArtPaths = new HashMap<>(96);
 
-    private List<CelestialBody> bodies = Collections.emptyList();
+    private final LruCache<String, Bitmap> artBitmapCache;
+    private final Set<String> pendingBitmapLoads = ConcurrentHashMap.newKeySet();
+    private final ExecutorService artDecodeExecutor = Executors.newFixedThreadPool(2);
+    private final ColorMatrixColorFilter redNightColorFilter;
+
     private final List<Constellation> constellations = new ArrayList<>(96);
     private final List<Star> stars = new ArrayList<>(9500);
     private final List<Planet> planets = new ArrayList<>(8);
@@ -149,17 +164,32 @@ public class SkyOverlayView extends View {
     private OnEmptySpaceTapListener emptySpaceTapListener;
 
     public SkyOverlayView(Context context) {
-        super(context);
-        initPaints();
+        this(context, null);
     }
 
     public SkyOverlayView(Context context, @Nullable AttributeSet attrs) {
-        super(context, attrs);
-        initPaints();
+        this(context, attrs, 0);
     }
 
     public SkyOverlayView(Context context, @Nullable AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
+        int maxKb = (int) (Runtime.getRuntime().maxMemory() / 1024L);
+        int cacheSizeKb = Math.min(48 * 1024, Math.max(16 * 1024, maxKb / 6));
+        this.artBitmapCache = new LruCache<String, Bitmap>(cacheSizeKb) {
+            @Override
+            protected int sizeOf(@NonNull String key, @NonNull Bitmap bitmap) {
+                return bitmap.getAllocationByteCount() / 1024;
+            }
+        };
+
+        ColorMatrix redMatrix = new ColorMatrix(new float[]{
+                0.95f, 0f, 0f, 0f, 0f,
+                0f, 0.14f, 0f, 0f, 0f,
+                0f, 0f, 0.14f, 0f, 0f,
+                0f, 0f, 0f, 1f, 0f
+        });
+        this.redNightColorFilter = new ColorMatrixColorFilter(redMatrix);
+
         initPaints();
     }
 
@@ -181,13 +211,12 @@ public class SkyOverlayView extends View {
         cardinalPaint.setTextAlign(Paint.Align.CENTER);
         cardinalPaint.setShadowLayer(4f, 0f, 1f, Color.BLACK);
 
-        // Mythological Vector Silhouette: soft translucent fill + feathered 1.2dp rim stroke
-        silhouetteFillPaint.setStyle(Paint.Style.FILL);
-        silhouetteStrokePaint.setStyle(Paint.Style.STROKE);
-        silhouetteStrokePaint.setStrokeWidth(1.2f * density);
-        silhouetteStrokePaint.setMaskFilter(new BlurMaskFilter(2.5f * density, BlurMaskFilter.Blur.NORMAL));
+        // Stellarium shaded artwork paints: SCREEN over Sky Dome, luminance-alpha over CameraX
+        artScreenPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SCREEN));
+        artScreenPaint.setAlpha(185);
+        artCameraPaint.setAlpha(165);
 
-        // Dual-pass constellation lines: 3.5dp blurred outer glow + 1.2dp crisp inner core
+        // Dual-pass glowing asterism lines: 3.5dp BlurMaskFilter halo + 1.2dp cyan-white core
         constellationGlowPaint.setStyle(Paint.Style.STROKE);
         constellationGlowPaint.setStrokeWidth(3.5f * density);
         constellationGlowPaint.setStrokeCap(Paint.Cap.ROUND);
@@ -269,22 +298,17 @@ public class SkyOverlayView extends View {
     }
 
     public void setCelestialBodies(@NonNull List<CelestialBody> bodies) {
-        this.bodies = bodies;
         constellations.clear();
         stars.clear();
         planets.clear();
         satellites.clear();
         sunBody = null;
         moonBody = null;
-        cachedArtPaths.clear();
 
-        for (CelestialBody body : bodies) {
+        for (int i = 0; i < bodies.size(); i++) {
+            CelestialBody body = bodies.get(i);
             if (body instanceof Constellation) {
-                Constellation c = (Constellation) body;
-                constellations.add(c);
-                if (c.getArtwork() != null) {
-                    cachedArtPaths.put(c.getId(), SvgPathParser.parse(c.getArtwork().getSvgPath()));
-                }
+                constellations.add((Constellation) body);
             } else if (body instanceof Star) {
                 stars.add((Star) body);
             } else if (body instanceof Planet) {
@@ -364,6 +388,12 @@ public class SkyOverlayView extends View {
     }
 
     @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        artDecodeExecutor.shutdownNow();
+    }
+
+    @Override
     protected void onDraw(@NonNull Canvas canvas) {
         super.onDraw(canvas);
         int width = getWidth();
@@ -436,8 +466,8 @@ public class SkyOverlayView extends View {
             gridPaint.setColor(Color.argb(65, 220, 38, 38));
             eclipticPaint.setColor(Color.argb(115, 239, 68, 68));
             cardinalPaint.setColor(Color.argb(210, 239, 68, 68));
-            silhouetteFillPaint.setColor(Color.argb(28, 239, 68, 68));
-            silhouetteStrokePaint.setColor(Color.argb(75, 239, 68, 68));
+            artScreenPaint.setColorFilter(redNightColorFilter);
+            artCameraPaint.setColorFilter(redNightColorFilter);
             constellationGlowPaint.setColor(Color.argb(95, 239, 68, 68));
             constellationLinePaint.setColor(Color.argb(215, 248, 113, 113));
             constellationNodePaint.setColor(Color.rgb(254, 202, 202));
@@ -453,8 +483,8 @@ public class SkyOverlayView extends View {
             gridPaint.setColor(Color.argb(48, 148, 163, 184));
             eclipticPaint.setColor(Color.argb(150, 250, 204, 21));
             cardinalPaint.setColor(Color.argb(200, 226, 232, 240));
-            silhouetteFillPaint.setColor(0x2493C5FD);
-            silhouetteStrokePaint.setColor(0x4D93C5FD);
+            artScreenPaint.setColorFilter(null);
+            artCameraPaint.setColorFilter(null);
             constellationGlowPaint.setColor(Color.argb(110, 56, 189, 248));
             constellationLinePaint.setColor(Color.argb(225, 186, 230, 253));
             constellationNodePaint.setColor(Color.rgb(255, 255, 255));
@@ -496,7 +526,6 @@ public class SkyOverlayView extends View {
             };
         }
 
-        // Smooth positions across the sky dome centered at 0.50 (Elevation = 0°) with ~14° atmospheric band
         float[] positions = new float[]{0.0f, 0.28f, 0.46f, 0.54f, 0.74f, 1.0f};
 
         if (!hasOrientation) {
@@ -507,8 +536,6 @@ public class SkyOverlayView extends View {
             return;
         }
 
-        // World Up vector in device coordinates is (R[6], R[7], R[8])
-        // Screen Up normal perpendicular to horizon is (nx, ny) = (R[6], -R[7])
         float ux = rotationMatrix[6];
         float uy = -rotationMatrix[7];
         float uz = rotationMatrix[8];
@@ -518,16 +545,13 @@ public class SkyOverlayView extends View {
         float ny = norm2d > 1e-4f ? uy / norm2d : -1f;
 
         double focalPx = (height / 2.0) / Math.tan(Math.toRadians(verticalFovDeg / 2.0));
-        // Signed elevation along center ray: sin(el_center) = -uz
         double sinElCenter = Math.max(-1.0, Math.min(1.0, -uz));
         double elCenterRad = Math.asin(sinElCenter);
-        // Distance from screen center to Elevation=0° line along zenith normal (-nx, -ny moves toward horizon if looking up)
         float distToHorizonPx = (float) (-Math.tan(Math.max(-1.35, Math.min(1.35, elCenterRad))) * focalPx);
 
         float cx = width / 2f + nx * distToHorizonPx;
         float cy = height / 2f + ny * distToHorizonPx;
 
-        // Span ~110° total across [0..1] stops so [0.46..0.54] is a smooth ~14° blend band around 0°
         float halfSpanPx = (float) (focalPx * 1.45);
         float startX = cx + nx * halfSpanPx;
         float startY = cy + ny * halfSpanPx;
@@ -628,45 +652,8 @@ public class SkyOverlayView extends View {
             }
         }
 
-        // 1. 2-Point Anchor Matrix Projection for Illustrated Mythological Vector Silhouette
-        ConstellationArt art = c.getArtwork();
-        Path baseArtPath = cachedArtPaths.get(c.getId());
-        if (art != null && baseArtPath != null) {
-            boolean a1Vis = AstronomicalConverter.projectHorizontalToScreen(
-                    art.getAnchor1AzimuthDeg(), art.getAnchor1ElevationDeg(),
-                    rotationMatrix, width, height, verticalFovDeg, scratchXy
-            );
-            boolean a2Vis = AstronomicalConverter.projectHorizontalToScreen(
-                    art.getAnchor2AzimuthDeg(), art.getAnchor2ElevationDeg(),
-                    rotationMatrix, width, height, verticalFovDeg, scratchXy2
-            );
-            boolean bothAboveOrXray = !visibleOnlyMode
-                    || (art.getAnchor1ElevationDeg() > 0.0 && art.getAnchor2ElevationDeg() > 0.0);
-
-            if (a1Vis && a2Vis && bothAboveOrXray) {
-                float dx = scratchXy2[0] - scratchXy[0];
-                float dy = scratchXy2[1] - scratchXy[1];
-                if ((dx * dx + dy * dy) > 100f) {
-                    anchorSrc[0] = art.getLocalX1();
-                    anchorSrc[1] = art.getLocalY1();
-                    anchorSrc[2] = art.getLocalX2();
-                    anchorSrc[3] = art.getLocalY2();
-
-                    anchorDst[0] = scratchXy[0];
-                    anchorDst[1] = scratchXy[1];
-                    anchorDst[2] = scratchXy2[0];
-                    anchorDst[3] = scratchXy2[1];
-
-                    artMatrix.reset();
-                    if (artMatrix.setPolyToPoly(anchorSrc, 0, anchorDst, 0, 2)) {
-                        transformedArtPath.reset();
-                        baseArtPath.transform(artMatrix, transformedArtPath);
-                        canvas.drawPath(transformedArtPath, silhouetteFillPaint);
-                        canvas.drawPath(transformedArtPath, silhouetteStrokePaint);
-                    }
-                }
-            }
-        }
+        // 1. Stellarium Western Illustrated Artwork warped via 3-point HIP Matrix.setPolyToPoly
+        drawConstellationArtwork(canvas, c, width, height);
 
         // 2. Dual-pass glowing asterism lines (culling lines if both endpoints are underground)
         float density = getResources().getDisplayMetrics().density;
@@ -725,11 +712,148 @@ public class SkyOverlayView extends View {
         }
     }
 
+    private void drawConstellationArtwork(Canvas canvas, Constellation c, int width, int height) {
+        ConstellationArt art = c.getArtwork();
+        if (art == null) {
+            return;
+        }
+        ConstellationArt.Anchor a1 = art.getAnchor1();
+        ConstellationArt.Anchor a2 = art.getAnchor2();
+        ConstellationArt.Anchor a3 = art.getAnchor3();
+
+        if (visibleOnlyMode && (a1.getElevationDeg() <= 0.0 || a2.getElevationDeg() <= 0.0 || a3.getElevationDeg() <= 0.0)) {
+            return;
+        }
+
+        boolean v1 = AstronomicalConverter.projectHorizontalToScreen(
+                a1.getAzimuthDeg(), a1.getElevationDeg(), rotationMatrix, width, height, verticalFovDeg, scratchXy
+        );
+        boolean v2 = AstronomicalConverter.projectHorizontalToScreen(
+                a2.getAzimuthDeg(), a2.getElevationDeg(), rotationMatrix, width, height, verticalFovDeg, scratchXy2
+        );
+        boolean v3 = AstronomicalConverter.projectHorizontalToScreen(
+                a3.getAzimuthDeg(), a3.getElevationDeg(), rotationMatrix, width, height, verticalFovDeg, scratchXy3
+        );
+        if (!v1 || !v2 || !v3) {
+            return;
+        }
+
+        // Skip if completely outside viewport bounds
+        float minX = Math.min(scratchXy[0], Math.min(scratchXy2[0], scratchXy3[0]));
+        float maxX = Math.max(scratchXy[0], Math.max(scratchXy2[0], scratchXy3[0]));
+        float minY = Math.min(scratchXy[1], Math.min(scratchXy2[1], scratchXy3[1]));
+        float maxY = Math.max(scratchXy[1], Math.max(scratchXy2[1], scratchXy3[1]));
+        float margin = Math.max(width, height) * 0.45f;
+        if (maxX < -margin || minX > width + margin || maxY < -margin || minY > height + margin) {
+            return;
+        }
+
+        // Guard against degenerate triangles
+        float area2 = Math.abs(
+                (scratchXy2[0] - scratchXy[0]) * (scratchXy3[1] - scratchXy[1])
+                        - (scratchXy3[0] - scratchXy[0]) * (scratchXy2[1] - scratchXy[1])
+        );
+        if (area2 < 40f) {
+            return;
+        }
+
+        Bitmap bmp = artBitmapCache.get(art.getAssetPath());
+        if (bmp == null) {
+            enqueueArtBitmapDecode(art);
+            return;
+        }
+
+        float sx = (float) bmp.getWidth() / Math.max(1, art.getImageWidth());
+        float sy = (float) bmp.getHeight() / Math.max(1, art.getImageHeight());
+
+        anchorSrc[0] = a1.getImageX() * sx;
+        anchorSrc[1] = a1.getImageY() * sy;
+        anchorSrc[2] = a2.getImageX() * sx;
+        anchorSrc[3] = a2.getImageY() * sy;
+        anchorSrc[4] = a3.getImageX() * sx;
+        anchorSrc[5] = a3.getImageY() * sy;
+
+        anchorDst[0] = scratchXy[0];
+        anchorDst[1] = scratchXy[1];
+        anchorDst[2] = scratchXy2[0];
+        anchorDst[3] = scratchXy2[1];
+        anchorDst[4] = scratchXy3[0];
+        anchorDst[5] = scratchXy3[1];
+
+        artMatrix.reset();
+        if (artMatrix.setPolyToPoly(anchorSrc, 0, anchorDst, 0, 3)) {
+            canvas.drawBitmap(bmp, artMatrix, skyDomeEnabled ? artScreenPaint : artCameraPaint);
+        }
+    }
+
+    private void enqueueArtBitmapDecode(ConstellationArt art) {
+        String assetPath = art.getAssetPath();
+        if (!pendingBitmapLoads.add(assetPath)) {
+            return;
+        }
+        Context appContext = getContext().getApplicationContext();
+        artDecodeExecutor.execute(() -> {
+            try {
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inSampleSize = calculateInSampleSize(
+                        art.getImageWidth(), art.getImageHeight(), MAX_ART_DIMENSION_PX, MAX_ART_DIMENSION_PX
+                );
+                opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+                opts.inMutable = true;
+
+                Bitmap decoded;
+                try (InputStream is = appContext.getAssets().open(assetPath)) {
+                    decoded = BitmapFactory.decodeStream(is, null, opts);
+                }
+                if (decoded != null) {
+                    applyBlackBackgroundLuminanceAlpha(decoded);
+                    artBitmapCache.put(assetPath, decoded);
+                    postInvalidate();
+                }
+            } catch (Exception ignored) {
+            } finally {
+                pendingBitmapLoads.remove(assetPath);
+            }
+        });
+    }
+
     /**
-     * Iterates over the complete 9,412-star catalog independently of constellation polylines.
-     * Applies FOV-based magnitude LOD to keep frame time locked at 60 FPS while ensuring
-     * all bright named navigation stars always render with crisp labels.
+     * Converts pure-black Stellarium PNG backing to smooth luminance-derived alpha so artwork
+     * blends cleanly over both the live CameraX PreviewView and the opaque Sky Dome.
      */
+    private static void applyBlackBackgroundLuminanceAlpha(Bitmap bitmap) {
+        int w = bitmap.getWidth();
+        int h = bitmap.getHeight();
+        int[] pixels = new int[w * h];
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h);
+        for (int i = 0; i < pixels.length; i++) {
+            int p = pixels[i];
+            int r = (p >> 16) & 0xFF;
+            int g = (p >> 8) & 0xFF;
+            int b = p & 0xFF;
+            int maxChannel = Math.max(r, Math.max(g, b));
+            if (maxChannel <= 6) {
+                pixels[i] = 0;
+            } else {
+                int alpha = Math.min(255, Math.round((maxChannel - 6) * 1.45f));
+                pixels[i] = (alpha << 24) | (r << 16) | (g << 8) | b;
+            }
+        }
+        bitmap.setPixels(pixels, 0, w, 0, 0, w, h);
+    }
+
+    private static int calculateInSampleSize(int width, int height, int reqWidth, int reqHeight) {
+        int inSampleSize = 1;
+        if (height > reqHeight || width > reqWidth) {
+            int halfHeight = height / 2;
+            int halfWidth = width / 2;
+            while ((halfHeight / inSampleSize) >= reqHeight && (halfWidth / inSampleSize) >= reqWidth) {
+                inSampleSize *= 2;
+            }
+        }
+        return inSampleSize;
+    }
+
     private void drawDenseStarfield(Canvas canvas, int width, int height) {
         float density = getResources().getDisplayMetrics().density;
         double fovMaxMag = verticalFovDeg <= 40.0 ? 6.55 : (verticalFovDeg <= 55.0 ? 5.8 : 5.1);
@@ -739,7 +863,6 @@ public class SkyOverlayView extends View {
             double mag = star.getMagnitude();
             boolean isNamedNav = star.hasProperName();
 
-            // Stars list is sorted brightest-first; break early once past FOV cutoff for unnamed faint stars
             if (!isNamedNav && mag > fovMaxMag) {
                 break;
             }
@@ -792,7 +915,6 @@ public class SkyOverlayView extends View {
                     canvas.drawLine(x, y - spikeLen, x, y + spikeLen, starSpikePaint);
                 }
             } else if (mag < 2.2) {
-                // Only show subtle dashed rings for bright below-horizon stars to keep X-Ray legible
                 canvas.drawCircle(x, y, coreRadius + 1.5f * density, belowHorizonRingPaint);
             }
 
@@ -1175,13 +1297,13 @@ public class SkyOverlayView extends View {
             case 'O':
             case 'B':
             case 'A':
-                return 0xFFCAE8FF; // Blue-white
+                return 0xFFCAE8FF;
             case 'F':
             case 'G':
-                return 0xFFFFF4E4; // Yellow-white
+                return 0xFFFFF4E4;
             case 'K':
             case 'M':
-                return 0xFFFFD2A1; // Orange
+                return 0xFFFFD2A1;
             default:
                 return 0xFFCAE8FF;
         }

@@ -3,49 +3,78 @@ package com.kthrn2k08s.chronosky.domain;
 import com.kthrn2k08s.chronosky.math.AstronomicalConverter;
 
 /**
- * Pure-Java model of a constellation's illustrated SVG silhouette artwork anchored
- * by two J2000 reference stars and corresponding local normalized artwork coordinates.
+ * Pure-Java model of a Stellarium Western constellation PNG illustration anchored by
+ * 3 Hipparcos (HIP) reference stars for affine/perspective Matrix.setPolyToPoly warping.
  */
 public final class ConstellationArt {
 
-    private final String abbreviation;
-    private final double anchor1RaHours;
-    private final double anchor1DecDeg;
-    private final double anchor2RaHours;
-    private final double anchor2DecDeg;
-    private final float localX1;
-    private final float localY1;
-    private final float localX2;
-    private final float localY2;
-    private final String svgPath;
+    public static final class Anchor {
+        private final int hipId;
+        private final float imageX;
+        private final float imageY;
+        private final double raHours;
+        private final double decDeg;
+        private double azimuthDeg;
+        private double elevationDeg;
 
-    private double anchor1AzimuthDeg;
-    private double anchor1ElevationDeg;
-    private double anchor2AzimuthDeg;
-    private double anchor2ElevationDeg;
+        public Anchor(int hipId, float imageX, float imageY, double raHours, double decDeg) {
+            this.hipId = hipId;
+            this.imageX = imageX;
+            this.imageY = imageY;
+            this.raHours = raHours;
+            this.decDeg = decDeg;
+        }
+
+        void updateHorizontal(double observerLatDeg, double observerLonDeg, long utcMillis) {
+            double[] azEl = AstronomicalConverter.equatorialToHorizontal(
+                    raHours, decDeg, observerLatDeg, observerLonDeg, utcMillis
+            );
+            this.azimuthDeg = azEl[0];
+            this.elevationDeg = azEl[1];
+        }
+
+        public int getHipId() {
+            return hipId;
+        }
+
+        public float getImageX() {
+            return imageX;
+        }
+
+        public float getImageY() {
+            return imageY;
+        }
+
+        public double getAzimuthDeg() {
+            return azimuthDeg;
+        }
+
+        public double getElevationDeg() {
+            return elevationDeg;
+        }
+    }
+
+    private final String assetPath;
+    private final int imageWidth;
+    private final int imageHeight;
+    private final Anchor anchor1;
+    private final Anchor anchor2;
+    private final Anchor anchor3;
 
     public ConstellationArt(
-            String abbreviation,
-            double anchor1RaHours,
-            double anchor1DecDeg,
-            double anchor2RaHours,
-            double anchor2DecDeg,
-            float localX1,
-            float localY1,
-            float localX2,
-            float localY2,
-            String svgPath
+            String assetPath,
+            int imageWidth,
+            int imageHeight,
+            Anchor anchor1,
+            Anchor anchor2,
+            Anchor anchor3
     ) {
-        this.abbreviation = abbreviation;
-        this.anchor1RaHours = anchor1RaHours;
-        this.anchor1DecDeg = anchor1DecDeg;
-        this.anchor2RaHours = anchor2RaHours;
-        this.anchor2DecDeg = anchor2DecDeg;
-        this.localX1 = localX1;
-        this.localY1 = localY1;
-        this.localX2 = localX2;
-        this.localY2 = localY2;
-        this.svgPath = svgPath;
+        this.assetPath = assetPath;
+        this.imageWidth = imageWidth;
+        this.imageHeight = imageHeight;
+        this.anchor1 = anchor1;
+        this.anchor2 = anchor2;
+        this.anchor3 = anchor3;
     }
 
     public void updateAnchorHorizontalCoordinates(
@@ -53,56 +82,32 @@ public final class ConstellationArt {
             double observerLonDeg,
             long utcMillis
     ) {
-        double[] azEl1 = AstronomicalConverter.equatorialToHorizontal(
-                anchor1RaHours, anchor1DecDeg, observerLatDeg, observerLonDeg, utcMillis
-        );
-        this.anchor1AzimuthDeg = azEl1[0];
-        this.anchor1ElevationDeg = azEl1[1];
-
-        double[] azEl2 = AstronomicalConverter.equatorialToHorizontal(
-                anchor2RaHours, anchor2DecDeg, observerLatDeg, observerLonDeg, utcMillis
-        );
-        this.anchor2AzimuthDeg = azEl2[0];
-        this.anchor2ElevationDeg = azEl2[1];
+        anchor1.updateHorizontal(observerLatDeg, observerLonDeg, utcMillis);
+        anchor2.updateHorizontal(observerLatDeg, observerLonDeg, utcMillis);
+        anchor3.updateHorizontal(observerLatDeg, observerLonDeg, utcMillis);
     }
 
-    public String getAbbreviation() {
-        return abbreviation;
+    public String getAssetPath() {
+        return assetPath;
     }
 
-    public float getLocalX1() {
-        return localX1;
+    public int getImageWidth() {
+        return imageWidth;
     }
 
-    public float getLocalY1() {
-        return localY1;
+    public int getImageHeight() {
+        return imageHeight;
     }
 
-    public float getLocalX2() {
-        return localX2;
+    public Anchor getAnchor1() {
+        return anchor1;
     }
 
-    public float getLocalY2() {
-        return localY2;
+    public Anchor getAnchor2() {
+        return anchor2;
     }
 
-    public String getSvgPath() {
-        return svgPath;
-    }
-
-    public double getAnchor1AzimuthDeg() {
-        return anchor1AzimuthDeg;
-    }
-
-    public double getAnchor1ElevationDeg() {
-        return anchor1ElevationDeg;
-    }
-
-    public double getAnchor2AzimuthDeg() {
-        return anchor2AzimuthDeg;
-    }
-
-    public double getAnchor2ElevationDeg() {
-        return anchor2ElevationDeg;
+    public Anchor getAnchor3() {
+        return anchor3;
     }
 }

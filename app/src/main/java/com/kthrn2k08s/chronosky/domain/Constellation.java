@@ -6,8 +6,8 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * Concrete celestial body representing an IAU constellation composed of asterism nodes,
- * star-pair edges, and optional illustrated vector artwork anchored by 2 reference stars.
+ * Concrete celestial body representing an IAU constellation composed of HIP-indexed
+ * asterism nodes, star-pair edges, and optional 3-anchor Stellarium PNG artwork.
  */
 public class Constellation extends CelestialBody {
 
@@ -69,11 +69,11 @@ public class Constellation extends CelestialBody {
     }
 
     private final String abbreviation;
+    private final String englishName;
     private final double centerRaHours;
     private final double centerDecDeg;
     private final List<Node> nodes;
     private final List<Edge> edges;
-    private final List<Node> boundary;
     private final ConstellationArt artwork;
 
     public Constellation(
@@ -85,32 +85,31 @@ public class Constellation extends CelestialBody {
             double magnitude,
             String mythology,
             List<Node> nodes,
-            List<Edge> edges,
-            List<Node> boundary
+            List<Edge> edges
     ) {
-        this(id, name, abbreviation, centerRaHours, centerDecDeg, magnitude, mythology, nodes, edges, boundary, null);
+        this(id, name, abbreviation, name, centerRaHours, centerDecDeg, magnitude, mythology, nodes, edges, null);
     }
 
     public Constellation(
             String id,
             String name,
             String abbreviation,
+            String englishName,
             double centerRaHours,
             double centerDecDeg,
             double magnitude,
             String mythology,
             List<Node> nodes,
             List<Edge> edges,
-            List<Node> boundary,
             ConstellationArt artwork
     ) {
         super(id, name, magnitude, mythology);
         this.abbreviation = abbreviation;
+        this.englishName = englishName != null ? englishName : name;
         this.centerRaHours = centerRaHours;
         this.centerDecDeg = centerDecDeg;
         this.nodes = Collections.unmodifiableList(nodes);
         this.edges = Collections.unmodifiableList(edges);
-        this.boundary = Collections.unmodifiableList(boundary);
         this.artwork = artwork;
     }
 
@@ -138,13 +137,6 @@ public class Constellation extends CelestialBody {
             node.setHorizontal(nodeAzEl[0], nodeAzEl[1]);
         }
 
-        for (Node bNode : boundary) {
-            double[] bAzEl = AstronomicalConverter.equatorialToHorizontal(
-                    bNode.getRaHours(), bNode.getDecDeg(), observerLatDeg, observerLonDeg, utcMillis
-            );
-            bNode.setHorizontal(bAzEl[0], bAzEl[1]);
-        }
-
         if (artwork != null) {
             artwork.updateAnchorHorizontalCoordinates(observerLatDeg, observerLonDeg, utcMillis);
         }
@@ -152,6 +144,10 @@ public class Constellation extends CelestialBody {
 
     public String getAbbreviation() {
         return abbreviation;
+    }
+
+    public String getEnglishName() {
+        return englishName;
     }
 
     public double getCenterRaHours() {
@@ -168,10 +164,6 @@ public class Constellation extends CelestialBody {
 
     public List<Edge> getEdges() {
         return edges;
-    }
-
-    public List<Node> getBoundary() {
-        return boundary;
     }
 
     public ConstellationArt getArtwork() {
