@@ -15,9 +15,11 @@ import com.google.android.material.button.MaterialButton;
 import com.kthrn2k08s.chronosky.R;
 import com.kthrn2k08s.chronosky.domain.CelestialBody;
 import com.kthrn2k08s.chronosky.domain.Constellation;
+import com.kthrn2k08s.chronosky.domain.Moon;
 import com.kthrn2k08s.chronosky.domain.Planet;
 import com.kthrn2k08s.chronosky.domain.Satellite;
 import com.kthrn2k08s.chronosky.domain.Star;
+import com.kthrn2k08s.chronosky.domain.Sun;
 
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -92,6 +94,24 @@ public class CelestialDetailBottomSheet extends BottomSheetDialogFragment {
                     "Geocentric RA   : %.4f h\nGeocentric Dec  : %+.4f°\nEarth Distance  : %.3f AU\nSemi-Major Axis : %.3f AU\nOrbital Period  : %.2f days\nDiameter        : %,d km\nKnown Moons     : %d\nMean Temp       : %d °C",
                     p.getRaHours(), p.getDecDeg(), p.getDistanceAu(), p.getSemiMajorAxisAu(),
                     p.getOrbitalPeriodDays(), p.getDiameterKm(), p.getMoonsCount(), p.getMeanTempC()
+            ));
+        } else if (body instanceof Sun) {
+            Sun sun = (Sun) body;
+            args.putString(ARG_SUBTITLE, "G2V Star • Solar System Anchor");
+            args.putString(ARG_HEADER, "SOLAR EPHEMERIS");
+            args.putString(ARG_METRICS, String.format(
+                    Locale.US,
+                    "Right Ascension : %.4f h\nDeclination     : %+.4f°\nEcliptic Lon    : %.2f°\nEarth Distance  : %.5f AU",
+                    sun.getRaHours(), sun.getDecDeg(), sun.getEclipticLonDeg(), sun.getDistanceAu()
+            ));
+        } else if (body instanceof Moon) {
+            Moon moon = (Moon) body;
+            args.putString(ARG_SUBTITLE, "Earth's Natural Satellite");
+            args.putString(ARG_HEADER, "LUNAR EPHEMERIS");
+            args.putString(ARG_METRICS, String.format(
+                    Locale.US,
+                    "Right Ascension : %.4f h\nDeclination     : %+.4f°\nIllumination    : %.1f%%",
+                    moon.getRaHours(), moon.getDecDeg(), moon.getIlluminationPercent()
             ));
         } else if (body instanceof Satellite) {
             Satellite sat = (Satellite) body;

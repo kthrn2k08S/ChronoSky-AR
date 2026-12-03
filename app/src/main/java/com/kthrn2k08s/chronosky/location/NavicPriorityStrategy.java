@@ -161,6 +161,7 @@ public class NavicPriorityStrategy implements LocationStrategy {
         if (gpsEnabled) {
             listener.onProviderChanged("GNSS (NavIC Priority)", false);
             requestGpsUpdates();
+            requestImmediateIndoorFallback();
             mainHandler.postDelayed(fallbackTimeoutTask, FALLBACK_TIMEOUT_MS);
         } else {
             activateFallbackProvider("GPS hardware disabled");
@@ -274,6 +275,28 @@ public class NavicPriorityStrategy implements LocationStrategy {
         }
         if (best != null) {
             emitLocation(best);
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private void requestImmediateIndoorFallback() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            String fallback = selectBestFallbackProvider();
+            if (fallback != null) {
+                try {
+                    locationManager.getCurrentLocation(
+                            fallback,
+                            null,
+                            mainHandler::post,
+                            loc -> {
+                                if (running && loc != null && !hasHardwareGpsFix) {
+                                    emitLocation(loc);
+                                }
+                            }
+                    );
+                } catch (Exception ignored) {
+                }
+            }
         }
     }
 

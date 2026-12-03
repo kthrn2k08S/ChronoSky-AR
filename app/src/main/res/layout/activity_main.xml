@@ -57,6 +57,18 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
+    <!-- Subtle Top Status Bar Gradient Scrim (#80050914 fading to transparent over 48dp) -->
+    <View
+        android:id="@+id/topGradientScrim"
+        android:layout_width="0dp"
+        android:layout_height="48dp"
+        android:background="@drawable/bg_top_scrim"
+        android:clickable="false"
+        android:focusable="false"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
     <!-- Safe-Area HUD Container (padded cleanly via WindowInsets on root ConstraintLayout) -->
     <androidx.constraintlayout.widget.ConstraintLayout
         android:id="@+id/hudOverlayContainer"
@@ -72,14 +84,14 @@
             android:id="@+id/gnssStatusPill"
             android:layout_width="0dp"
             android:layout_height="38dp"
-            android:layout_marginEnd="8dp"
+            android:layout_marginEnd="6dp"
             android:background="@drawable/bg_tier1_pill"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="12dp"
-            app:layout_constraintEnd_toStartOf="@id/btnQuickSearch"
+            android:paddingHorizontal="10dp"
+            app:layout_constraintEnd_toStartOf="@id/btnSkyDomeToggle"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent">
 
@@ -89,23 +101,27 @@
                 android:layout_height="8dp"
                 android:background="@drawable/bg_status_dot" />
 
-            <TextView
+            <androidx.appcompat.widget.AppCompatTextView
                 android:id="@+id/tvNavicBadge"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
+                android:layout_height="match_parent"
+                android:layout_marginStart="6dp"
                 android:ellipsize="end"
                 android:fontFamily="sans-serif-medium"
+                android:gravity="center_vertical"
                 android:maxLines="1"
-                android:maxWidth="132dp"
+                android:maxWidth="112dp"
                 android:text="Searching…"
                 android:textColor="@color/starlight_white"
-                android:textSize="12sp" />
+                app:autoSizeMaxTextSize="11.5sp"
+                app:autoSizeMinTextSize="9.5sp"
+                app:autoSizeStepGranularity="0.5sp"
+                app:autoSizeTextType="uniform" />
 
             <View
                 android:layout_width="1dp"
                 android:layout_height="16dp"
-                android:layout_marginHorizontal="10dp"
+                android:layout_marginHorizontal="8dp"
                 android:background="#334155" />
 
             <androidx.appcompat.widget.AppCompatTextView
@@ -119,18 +135,30 @@
                 android:maxLines="1"
                 android:text="AZ ---° • EL ---°"
                 android:textColor="#F8FAFC"
-                app:autoSizeMaxTextSize="12sp"
-                app:autoSizeMinTextSize="10sp"
+                app:autoSizeMaxTextSize="11.5sp"
+                app:autoSizeMinTextSize="9.5sp"
                 app:autoSizeStepGranularity="0.5sp"
                 app:autoSizeTextType="uniform" />
         </LinearLayout>
 
-        <!-- Detached 38dp Circular Glass Action Buttons -->
+        <!-- Detached 38dp Circular Glass Action Buttons: Sky Dome + Search + Night Vision -->
+        <ImageButton
+            android:id="@+id/btnSkyDomeToggle"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:layout_marginEnd="6dp"
+            android:background="@drawable/bg_tier1_circle"
+            android:contentDescription="Toggle Day/Night Sky Dome Shading"
+            android:padding="9dp"
+            android:src="@drawable/ic_sky_dome"
+            app:layout_constraintEnd_toStartOf="@id/btnQuickSearch"
+            app:layout_constraintTop_toTopOf="parent" />
+
         <ImageButton
             android:id="@+id/btnQuickSearch"
             android:layout_width="38dp"
             android:layout_height="38dp"
-            android:layout_marginEnd="8dp"
+            android:layout_marginEnd="6dp"
             android:background="@drawable/bg_tier1_circle"
             android:contentDescription="Quick Search Celestial Bodies"
             android:padding="9dp"

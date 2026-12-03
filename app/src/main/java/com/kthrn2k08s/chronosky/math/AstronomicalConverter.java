@@ -109,6 +109,33 @@ public final class AstronomicalConverter {
     }
 
     /**
+     * Computes exact offline Solar ephemeris [raHours, decDeg, eclipticLonDeg, distanceAu]
+     * from UTC milliseconds using Julian Date orbital equations.
+     */
+    public static double[] computeSunEquatorial(long utcMillis) {
+        double n = toJulianDate(utcMillis) - J2000_JULIAN_DATE;
+        double meanLonDeg = ((280.460 + 0.9856474 * n) % 360.0 + 360.0) % 360.0;
+        double meanAnomRad = Math.toRadians(((357.528 + 0.9856003 * n) % 360.0 + 360.0) % 360.0);
+
+        double eclipticLonDeg = ((meanLonDeg
+                + 1.915 * Math.sin(meanAnomRad)
+                + 0.020 * Math.sin(2.0 * meanAnomRad)) % 360.0 + 360.0) % 360.0;
+        double eclipticLonRad = Math.toRadians(eclipticLonDeg);
+
+        double obliquityRad = Math.toRadians(23.439 - 0.0000004 * n);
+        double sinLon = Math.sin(eclipticLonRad);
+
+        double raRad = Math.atan2(Math.cos(obliquityRad) * sinLon, Math.cos(eclipticLonRad));
+        double decRad = Math.asin(Math.max(-1.0, Math.min(1.0, Math.sin(obliquityRad) * sinLon)));
+
+        double raHours = ((Math.toDegrees(raRad) % 360.0) + 360.0) % 360.0 / 15.0;
+        double decDeg = Math.toDegrees(decRad);
+        double distanceAu = 1.00014 - 0.01671 * Math.cos(meanAnomRad) - 0.00014 * Math.cos(2.0 * meanAnomRad);
+
+        return new double[]{raHours, decDeg, eclipticLonDeg, distanceAu};
+    }
+
+    /**
      * Projects Horizontal (Azimuth/Elevation) coordinates onto the 2D screen canvas
      * using the Android World-to-Device 3x3 rotation matrix (where World X=East, Y=North, Z=Up)
      * and the rear camera's look vector (-Z in device coordinates).

@@ -26,7 +26,9 @@ import androidx.camera.view.PreviewView;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.chip.Chip;
@@ -59,6 +61,7 @@ public class MainActivity extends AppCompatActivity {
 
     private static final String STATE_VISIBLE_ONLY = "state_visible_only";
     private static final String STATE_RED_LIGHT = "state_red_light";
+    private static final String STATE_SKY_DOME = "state_sky_dome";
     private static final String STATE_HUD_VISIBLE = "state_hud_visible";
     private static final String STATE_TIME_OFFSET = "state_time_offset";
     private static final String STATE_GUIDED_ID = "state_guided_id";
@@ -80,6 +83,7 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvAutoLockMeta;
     private TextView tabVisibleOnly;
     private TextView tabAllSkyXray;
+    private ImageButton btnSkyDomeToggle;
     private ImageButton btnQuickSearch;
     private ImageButton btnRedLightToggle;
 
@@ -110,6 +114,7 @@ public class MainActivity extends AppCompatActivity {
     private long timeOffsetMillis = 0L;
     private boolean visibleOnlyMode = false;
     private boolean redLightMode = false;
+    private boolean skyDomeEnabled = false;
     private boolean hudVisible = true;
     private boolean sensorsActive = false;
 
@@ -178,6 +183,7 @@ public class MainActivity extends AppCompatActivity {
         tvAutoLockMeta = findViewById(R.id.tvAutoLockMeta);
         tabVisibleOnly = findViewById(R.id.tabVisibleOnly);
         tabAllSkyXray = findViewById(R.id.tabAllSkyXray);
+        btnSkyDomeToggle = findViewById(R.id.btnSkyDomeToggle);
         btnQuickSearch = findViewById(R.id.btnQuickSearch);
         btnRedLightToggle = findViewById(R.id.btnRedLightToggle);
 
@@ -194,10 +200,18 @@ public class MainActivity extends AppCompatActivity {
     private void applyWindowInsets() {
         View rootLayout = findViewById(R.id.main);
         View hudContainer = findViewById(R.id.hudOverlayContainer);
+        View topScrim = findViewById(R.id.topGradientScrim);
+
+        // Configure crisp white icons over the top status bar gradient scrim
+        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), rootLayout);
+        controller.setAppearanceLightStatusBars(false);
+        controller.setAppearanceLightNavigationBars(false);
+
         float density = getResources().getDisplayMetrics().density;
         int padH = Math.round(14f * density);
         int padTop = Math.round(10f * density);
         int padBottom = Math.round(10f * density);
+        int scrimFadePx = Math.round(48f * density);
 
         ViewCompat.setOnApplyWindowInsetsListener(rootLayout, (v, insets) -> {
             Insets safeArea = insets.getInsets(
@@ -209,6 +223,8 @@ public class MainActivity extends AppCompatActivity {
                     safeArea.right + padH,
                     safeArea.bottom + padBottom
             );
+            topScrim.getLayoutParams().height = safeArea.top + scrimFadePx;
+            topScrim.requestLayout();
             return insets;
         });
         ViewCompat.requestApplyInsets(rootLayout);
@@ -261,6 +277,12 @@ public class MainActivity extends AppCompatActivity {
         // Tap-to-view GNSS & Coordinate Details Dialog
         gnssStatusPill.setOnClickListener(v -> showGnssDetailsDialog());
 
+        // Sky Dome Shading Toggle
+        btnSkyDomeToggle.setOnClickListener(v -> {
+            skyDomeEnabled = !skyDomeEnabled;
+            applySkyDomeState();
+        });
+
         // Astronomer Red-Light Toggle
         btnRedLightToggle.setOnClickListener(v -> {
             redLightMode = !redLightMode;
@@ -311,10 +333,17 @@ public class MainActivity extends AppCompatActivity {
 
     private void setHudControlsVisibility(int visibility) {
         gnssStatusPill.setVisibility(visibility);
+        btnSkyDomeToggle.setVisibility(visibility);
         btnQuickSearch.setVisibility(visibility);
         btnRedLightToggle.setVisibility(visibility);
         modeToggleTrack.setVisibility(visibility);
         bottomHud.setVisibility(visibility);
+    }
+
+    private void applySkyDomeState() {
+        skyOverlayView.setSkyDomeEnabled(skyDomeEnabled);
+        cameraPreviewView.setVisibility(skyDomeEnabled ? View.GONE : View.VISIBLE);
+        btnSkyDomeToggle.setAlpha(skyDomeEnabled ? 1.0f : 0.65f);
     }
 
     private void applyRedLightState() {
@@ -358,6 +387,7 @@ public class MainActivity extends AppCompatActivity {
         );
         brightSpotAnalyzer.setEnabled(visibleOnlyMode);
         applyModeToggleStyling();
+        applySkyDomeState();
         applyRedLightState();
         int offsetMins = (int) (timeOffsetMillis / 60_000L);
         timeTravelSlider.setValue(Math.max(-720f, Math.min(720f, offsetMins)));
@@ -380,6 +410,7 @@ public class MainActivity extends AppCompatActivity {
     private void restoreUiState(@NonNull Bundle state) {
         visibleOnlyMode = state.getBoolean(STATE_VISIBLE_ONLY, false);
         redLightMode = state.getBoolean(STATE_RED_LIGHT, false);
+        skyDomeEnabled = state.getBoolean(STATE_SKY_DOME, false);
         hudVisible = state.getBoolean(STATE_HUD_VISIBLE, true);
         timeOffsetMillis = state.getLong(STATE_TIME_OFFSET, 0L);
         pendingGuidedTargetId = state.getString(STATE_GUIDED_ID, null);
@@ -390,6 +421,7 @@ public class MainActivity extends AppCompatActivity {
         super.onSaveInstanceState(outState);
         outState.putBoolean(STATE_VISIBLE_ONLY, visibleOnlyMode);
         outState.putBoolean(STATE_RED_LIGHT, redLightMode);
+        outState.putBoolean(STATE_SKY_DOME, skyDomeEnabled);
         outState.putBoolean(STATE_HUD_VISIBLE, hudVisible);
         outState.putLong(STATE_TIME_OFFSET, timeOffsetMillis);
         CelestialBody guided = skyOverlayView.getGuidedTarget();

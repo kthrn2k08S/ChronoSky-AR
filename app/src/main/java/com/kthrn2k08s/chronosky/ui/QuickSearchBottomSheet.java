@@ -17,6 +17,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialogFragment;
 import com.google.android.material.textfield.TextInputEditText;
 import com.kthrn2k08s.chronosky.R;
 import com.kthrn2k08s.chronosky.domain.CelestialBody;
+import com.kthrn2k08s.chronosky.domain.Star;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -67,8 +68,7 @@ public class QuickSearchBottomSheet extends BottomSheetDialogFragment {
         TextInputEditText etSearch = view.findViewById(R.id.etQuickSearch);
         ListView lvResults = view.findViewById(R.id.lvSearchResults);
 
-        filtered.clear();
-        filtered.addAll(catalog);
+        filterCatalog("");
 
         adapter = new ArrayAdapter<>(requireContext(), android.R.layout.simple_list_item_2, android.R.id.text1, filtered) {
             @NonNull
@@ -117,9 +117,18 @@ public class QuickSearchBottomSheet extends BottomSheetDialogFragment {
     private void filterCatalog(String query) {
         String q = query.trim().toLowerCase(Locale.US);
         filtered.clear();
+        int maxResults = 100;
         for (CelestialBody body : catalog) {
-            if (q.isEmpty()
-                    || body.getName().toLowerCase(Locale.US).contains(q)
+            if (filtered.size() >= maxResults) {
+                break;
+            }
+            if (q.isEmpty()) {
+                // On empty query, show Sun, Moon, Planets, Satellites, Constellations, and named navigation Stars
+                if (body instanceof Star && !((Star) body).hasProperName()) {
+                    continue;
+                }
+                filtered.add(body);
+            } else if (body.getName().toLowerCase(Locale.US).contains(q)
                     || body.getBodyType().name().toLowerCase(Locale.US).contains(q)) {
                 filtered.add(body);
             }

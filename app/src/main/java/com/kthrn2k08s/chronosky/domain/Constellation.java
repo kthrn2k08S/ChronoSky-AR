@@ -6,7 +6,8 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * Concrete celestial body representing a constellation asterism composed of star nodes and edges.
+ * Concrete celestial body representing an IAU constellation composed of asterism nodes,
+ * star-pair edges, and optional illustrated vector artwork anchored by 2 reference stars.
  */
 public class Constellation extends CelestialBody {
 
@@ -72,6 +73,8 @@ public class Constellation extends CelestialBody {
     private final double centerDecDeg;
     private final List<Node> nodes;
     private final List<Edge> edges;
+    private final List<Node> boundary;
+    private final ConstellationArt artwork;
 
     public Constellation(
             String id,
@@ -82,7 +85,24 @@ public class Constellation extends CelestialBody {
             double magnitude,
             String mythology,
             List<Node> nodes,
-            List<Edge> edges
+            List<Edge> edges,
+            List<Node> boundary
+    ) {
+        this(id, name, abbreviation, centerRaHours, centerDecDeg, magnitude, mythology, nodes, edges, boundary, null);
+    }
+
+    public Constellation(
+            String id,
+            String name,
+            String abbreviation,
+            double centerRaHours,
+            double centerDecDeg,
+            double magnitude,
+            String mythology,
+            List<Node> nodes,
+            List<Edge> edges,
+            List<Node> boundary,
+            ConstellationArt artwork
     ) {
         super(id, name, magnitude, mythology);
         this.abbreviation = abbreviation;
@@ -90,6 +110,8 @@ public class Constellation extends CelestialBody {
         this.centerDecDeg = centerDecDeg;
         this.nodes = Collections.unmodifiableList(nodes);
         this.edges = Collections.unmodifiableList(edges);
+        this.boundary = Collections.unmodifiableList(boundary);
+        this.artwork = artwork;
     }
 
     @Override
@@ -115,6 +137,17 @@ public class Constellation extends CelestialBody {
             );
             node.setHorizontal(nodeAzEl[0], nodeAzEl[1]);
         }
+
+        for (Node bNode : boundary) {
+            double[] bAzEl = AstronomicalConverter.equatorialToHorizontal(
+                    bNode.getRaHours(), bNode.getDecDeg(), observerLatDeg, observerLonDeg, utcMillis
+            );
+            bNode.setHorizontal(bAzEl[0], bAzEl[1]);
+        }
+
+        if (artwork != null) {
+            artwork.updateAnchorHorizontalCoordinates(observerLatDeg, observerLonDeg, utcMillis);
+        }
     }
 
     public String getAbbreviation() {
@@ -135,5 +168,13 @@ public class Constellation extends CelestialBody {
 
     public List<Edge> getEdges() {
         return edges;
+    }
+
+    public List<Node> getBoundary() {
+        return boundary;
+    }
+
+    public ConstellationArt getArtwork() {
+        return artwork;
     }
 }

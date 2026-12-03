@@ -9,7 +9,9 @@ public abstract class CelestialBody {
         STAR,
         CONSTELLATION,
         SATELLITE,
-        PLANET
+        PLANET,
+        SUN,
+        MOON
     }
 
     private final String id;

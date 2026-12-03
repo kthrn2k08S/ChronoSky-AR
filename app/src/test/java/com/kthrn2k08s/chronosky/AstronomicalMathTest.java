@@ -1,14 +1,20 @@
 package com.kthrn2k08s.chronosky;
 
+import com.kthrn2k08s.chronosky.domain.Constellation;
+import com.kthrn2k08s.chronosky.domain.ConstellationArt;
+import com.kthrn2k08s.chronosky.domain.Moon;
 import com.kthrn2k08s.chronosky.domain.Planet;
 import com.kthrn2k08s.chronosky.domain.Satellite;
 import com.kthrn2k08s.chronosky.domain.Star;
+import com.kthrn2k08s.chronosky.domain.Sun;
 import com.kthrn2k08s.chronosky.location.GnssTelemetry;
 import com.kthrn2k08s.chronosky.math.AstronomicalConverter;
 
 import org.junit.Test;
 
 import java.time.Instant;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
@@ -166,5 +172,54 @@ public class AstronomicalMathTest {
         iss.updateHorizontalCoordinates(28.6139, 77.2090, 216.0, now);
         assertTrue(iss.getAltitudeKm() > 380.0 && iss.getAltitudeKm() < 460.0);
         assertTrue(iss.getVelocityKmS() > 7.4 && iss.getVelocityKmS() < 7.9);
+    }
+
+    @Test
+    public void testSunEphemerisAndConstellationBoundaryUpdate() {
+        Sun sun = new Sun();
+        // December 3 solar declination is ~ -22.1 deg, distance ~ 0.9856 AU
+        long decUtc = Instant.parse("2026-12-03T06:30:00Z").toEpochMilli();
+        sun.updateHorizontalCoordinates(13.0827, 80.2707, 10.0, decUtc);
+
+        assertEquals(-22.1, sun.getDecDeg(), 1.0);
+        assertTrue(sun.getDistanceAu() > 0.98 && sun.getDistanceAu() < 0.99);
+        assertTrue(sun.isVisibleAboveHorizon()); // Local noon-ish in Chennai
+
+        Constellation tri = new Constellation(
+                "const_tri", "Triangulum", "Tri", 2.2, 31.5, 3.0, "The Triangle",
+                Arrays.asList(
+                        new Constellation.Node("n0", 2.159, 34.987),
+                        new Constellation.Node("n1", 1.885, 29.579),
+                        new Constellation.Node("n2", 2.289, 33.847)
+                ),
+                Collections.singletonList(new Constellation.Edge(0, 1)),
+                Arrays.asList(
+                        new Constellation.Node("b0", 1.8, 28.0),
+                        new Constellation.Node("b1", 2.4, 28.0),
+                        new Constellation.Node("b2", 2.4, 36.0),
+                        new Constellation.Node("b3", 1.8, 36.0)
+                )
+        );
+        tri.updateHorizontalCoordinates(13.0827, 80.2707, 10.0, decUtc);
+        assertEquals(4, tri.getBoundary().size());
+        assertTrue(tri.getBoundary().get(0).getAzimuthDeg() >= 0.0);
+    }
+
+    @Test
+    public void testMoonEphemerisAndConstellationArtAnchorUpdate() {
+        Moon moon = new Moon();
+        long utcMillis = Instant.parse("2026-12-03T12:00:00Z").toEpochMilli();
+        moon.updateHorizontalCoordinates(13.0827, 80.2707, 10.0, utcMillis);
+        assertTrue(moon.getIlluminationPercent() >= 0.0 && moon.getIlluminationPercent() <= 100.0);
+        assertTrue(moon.getAzimuthDeg() >= 0.0 && moon.getAzimuthDeg() < 360.0);
+
+        ConstellationArt art = new ConstellationArt(
+                "Ori", 5.9195, 7.4071, 5.2423, -8.2016,
+                370f, 260f, 630f, 860f,
+                "M 480,140 C 520,120 560,150 550,195 Z"
+        );
+        art.updateAnchorHorizontalCoordinates(13.0827, 80.2707, utcMillis);
+        assertTrue(art.getAnchor1AzimuthDeg() >= 0.0 && art.getAnchor1AzimuthDeg() < 360.0);
+        assertTrue(art.getAnchor2AzimuthDeg() >= 0.0 && art.getAnchor2AzimuthDeg() < 360.0);
     }
 }

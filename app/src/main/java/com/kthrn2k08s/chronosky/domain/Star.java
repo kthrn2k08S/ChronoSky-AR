@@ -7,6 +7,8 @@ import com.kthrn2k08s.chronosky.math.AstronomicalConverter;
  */
 public class Star extends CelestialBody {
 
+    private final int hipId;
+    private final String properName;
     private final String designation;
     private final double raHours;
     private final double decDeg;
@@ -26,7 +28,26 @@ public class Star extends CelestialBody {
             String constellation,
             String description
     ) {
+        this(id, 0, name, name, designation, raHours, decDeg, magnitude, spectralType, distanceLightYears, constellation, description);
+    }
+
+    public Star(
+            String id,
+            int hipId,
+            String name,
+            String properName,
+            String designation,
+            double raHours,
+            double decDeg,
+            double magnitude,
+            String spectralType,
+            double distanceLightYears,
+            String constellation,
+            String description
+    ) {
         super(id, name, magnitude, description);
+        this.hipId = hipId;
+        this.properName = properName != null ? properName : "";
         this.designation = designation;
         this.raHours = raHours;
         this.decDeg = decDeg;
@@ -51,6 +72,18 @@ public class Star extends CelestialBody {
                 raHours, decDeg, observerLatDeg, observerLonDeg, utcMillis
         );
         setHorizontalCoordinates(azEl[0], azEl[1]);
+    }
+
+    public int getHipId() {
+        return hipId;
+    }
+
+    public String getProperName() {
+        return properName;
+    }
+
+    public boolean hasProperName() {
+        return !properName.isEmpty();
     }
 
     public String getDesignation() {
