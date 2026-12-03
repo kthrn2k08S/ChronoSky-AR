@@ -1,6 +1,8 @@
 package com.kthrn2k08s.chronosky;
 
 import android.Manifest;
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -8,10 +10,12 @@ import android.graphics.Typeface;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.view.View;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.activity.EdgeToEdge;
 import androidx.activity.result.ActivityResultLauncher;
@@ -66,12 +70,17 @@ public class MainActivity extends AppCompatActivity {
     private static final String STATE_HUD_VISIBLE = "state_hud_visible";
     private static final String STATE_TIME_OFFSET = "state_time_offset";
     private static final String STATE_GUIDED_ID = "state_guided_id";
+    private static final String PREFS_NAME = "chronosky_prefs";
+    private static final String KEY_ONLINE_MODE = "online_mode_enabled";
 
     private PreviewView cameraPreviewView;
     private View redLightTintOverlay;
     private SkyOverlayView skyOverlayView;
     private View gnssStatusPill;
     private View viewGnssDot;
+    private View onlineTogglePill;
+    private View viewOnlineDot;
+    private TextView tvOnlineBadge;
     private View modeToggleTrack;
     private View bottomHud;
     private LinearLayout autoLockCard;
@@ -79,6 +88,7 @@ public class MainActivity extends AppCompatActivity {
 
     private TextView tvNavicBadge;
     private TextView tvCompassTelemetry;
+    private TextView tvNavGeoStatus;
     private TextView tvTimeOffset;
     private TextView tvAutoLockTitle;
     private TextView tvAutoLockMeta;
@@ -117,6 +127,8 @@ public class MainActivity extends AppCompatActivity {
     private boolean redLightMode = false;
     private boolean skyDomeEnabled = false;
     private boolean hudVisible = true;
+    private boolean onlineModeEnabled = false;
+    private boolean locationPromptShown = false;
     private boolean sensorsActive = false;
 
     private final Runnable propagationTicker = new Runnable() {
@@ -151,6 +163,8 @@ public class MainActivity extends AppCompatActivity {
         skySegmentationAnalyzer = new SkySegmentationAnalyzer((maskBitmap, openSkyFraction) ->
                 skyOverlayView.setSkyOcclusionMask(maskBitmap)
         );
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        onlineModeEnabled = prefs.getBoolean(KEY_ONLINE_MODE, false);
 
         if (savedInstanceState != null) {
             restoreUiState(savedInstanceState);
@@ -174,6 +188,9 @@ public class MainActivity extends AppCompatActivity {
         skyOverlayView = findViewById(R.id.skyOverlayView);
         gnssStatusPill = findViewById(R.id.gnssStatusPill);
         viewGnssDot = findViewById(R.id.viewGnssDot);
+        onlineTogglePill = findViewById(R.id.onlineTogglePill);
+        viewOnlineDot = findViewById(R.id.viewOnlineDot);
+        tvOnlineBadge = findViewById(R.id.tvOnlineBadge);
         modeToggleTrack = findViewById(R.id.modeToggleTrack);
         bottomHud = findViewById(R.id.bottomHud);
         autoLockCard = findViewById(R.id.autoLockCard);
@@ -181,6 +198,7 @@ public class MainActivity extends AppCompatActivity {
 
         tvNavicBadge = findViewById(R.id.tvNavicBadge);
         tvCompassTelemetry = findViewById(R.id.tvCompassTelemetry);
+        tvNavGeoStatus = findViewById(R.id.tvNavGeoStatus);
         tvTimeOffset = findViewById(R.id.tvTimeOffset);
         tvAutoLockTitle = findViewById(R.id.tvAutoLockTitle);
         tvAutoLockMeta = findViewById(R.id.tvAutoLockMeta);
@@ -285,6 +303,19 @@ public class MainActivity extends AppCompatActivity {
 
         // Tap-to-view GNSS & Coordinate Details Dialog
         gnssStatusPill.setOnClickListener(v -> showGnssDetailsDialog());
+        tvNavGeoStatus.setOnClickListener(v -> showGnssDetailsDialog());
+
+        // Synchronized Offline / Online API Mode Switch
+        onlineTogglePill.setOnClickListener(v -> {
+            setOnlineModeEnabled(!onlineModeEnabled);
+            Toast.makeText(
+                    this,
+                    onlineModeEnabled
+                            ? "Online Sync Enabled (SIMBAD / DSS2 / OpenSky cached)"
+                            : "Offline Core Active (Zero Network Mode)",
+                    Toast.LENGTH_SHORT
+            ).show();
+        });
 
         // Sky Dome Shading Toggle
         btnSkyDomeToggle.setOnClickListener(v -> {
@@ -342,6 +373,8 @@ public class MainActivity extends AppCompatActivity {
 
     private void setHudControlsVisibility(int visibility) {
         gnssStatusPill.setVisibility(visibility);
+        tvNavGeoStatus.setVisibility(visibility);
+        onlineTogglePill.setVisibility(visibility);
         btnSkyDomeToggle.setVisibility(visibility);
         btnQuickSearch.setVisibility(visibility);
         btnRedLightToggle.setVisibility(visibility);
@@ -364,6 +397,8 @@ public class MainActivity extends AppCompatActivity {
         btnRedLightToggle.setAlpha(redLightMode ? 1.0f : 0.78f);
         int textAccent = redLightMode ? Color.rgb(252, 165, 165) : Color.rgb(248, 250, 252);
         tvCompassTelemetry.setTextColor(textAccent);
+        tvNavGeoStatus.setTextColor(redLightMode ? Color.rgb(248, 113, 113) : Color.rgb(203, 213, 225));
+        applyOnlineModeStyling();
     }
 
     private void applyModeToggleStyling() {
@@ -404,7 +439,36 @@ public class MainActivity extends AppCompatActivity {
         int offsetMins = (int) (timeOffsetMillis / 60_000L);
         timeTravelSlider.setValue(Math.max(-720f, Math.min(720f, offsetMins)));
         updateTimeOffsetLabel(offsetMins);
+        applyOnlineModeStyling();
         setHudControlsVisibility(hudVisible ? View.VISIBLE : View.GONE);
+    }
+
+    private void setOnlineModeEnabled(boolean enabled) {
+        onlineModeEnabled = enabled;
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_ONLINE_MODE, enabled)
+                .apply();
+        applyOnlineModeStyling();
+    }
+
+    private void applyOnlineModeStyling() {
+        if (tvOnlineBadge == null || viewOnlineDot == null) {
+            return;
+        }
+        if (onlineModeEnabled) {
+            tvOnlineBadge.setText("ONLINE");
+            tvOnlineBadge.setTextColor(redLightMode ? Color.rgb(252, 165, 165) : Color.rgb(52, 211, 153));
+            viewOnlineDot.setBackgroundTintList(ColorStateList.valueOf(
+                    redLightMode ? Color.rgb(239, 68, 68) : Color.rgb(16, 185, 129)
+            ));
+        } else {
+            tvOnlineBadge.setText("OFFLINE");
+            tvOnlineBadge.setTextColor(redLightMode ? Color.rgb(248, 113, 113) : Color.rgb(203, 213, 225));
+            viewOnlineDot.setBackgroundTintList(ColorStateList.valueOf(
+                    redLightMode ? Color.rgb(185, 28, 28) : Color.rgb(148, 163, 184)
+            ));
+        }
     }
 
     private void updateTimeOffsetLabel(int offsetMinutes) {
@@ -442,7 +506,12 @@ public class MainActivity extends AppCompatActivity {
 
     private void openCelestialDetailSheet(@NonNull CelestialBody body) {
         boolean isGuided = skyOverlayView.getGuidedTarget() == body;
-        CelestialDetailBottomSheet sheet = CelestialDetailBottomSheet.newInstance(body, isGuided);
+        double lat = latestFix != null ? latestFix.getLatitudeDeg() : 0.0;
+        double lon = latestFix != null ? latestFix.getLongitudeDeg() : 0.0;
+        CelestialDetailBottomSheet sheet = CelestialDetailBottomSheet.newInstance(
+                body, isGuided, onlineModeEnabled, lat, lon
+        );
+        sheet.setOnOnlineModeSyncListener(this::setOnlineModeEnabled);
         sheet.setOnGuideTargetListener((bodyId, enableGuidance) -> {
             if (!enableGuidance) {
                 skyOverlayView.setGuidedTarget(null);
@@ -560,6 +629,11 @@ public class MainActivity extends AppCompatActivity {
                 }
                 updateNavicStatusBadge();
             }
+
+            @Override
+            public void onLocationServicesDisabled() {
+                runOnUiThread(() -> showEnableLocationModalPrompt());
+            }
         });
 
         orientationFilter.start((rotationMatrix9, azimuthDeg, pitchDeg) -> {
@@ -577,6 +651,25 @@ public class MainActivity extends AppCompatActivity {
         mainHandler.post(propagationTicker);
     }
 
+    private void showEnableLocationModalPrompt() {
+        if (locationPromptShown || isFinishing() || isDestroyed()) {
+            return;
+        }
+        locationPromptShown = true;
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Enable Location Services")
+                .setMessage("Device Location Services are turned off. Enable GPS & NavIC location services so ChronoSky AR can compute exact Local Sidereal Time and accurate star positions for your sky.")
+                .setCancelable(false)
+                .setPositiveButton("Open Location Settings", (dialog, which) -> {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
+                    } catch (Exception ignored) {
+                    }
+                })
+                .setNegativeButton("Not Now", (dialog, which) -> dialog.dismiss())
+                .show();
+    }
+
     private void updateMicroTelemetry() {
         double fov = skyOverlayView.getVerticalFovDeg();
         if (hasOrientationReadout) {
@@ -592,12 +685,32 @@ public class MainActivity extends AppCompatActivity {
         } else {
             tvCompassTelemetry.setText(String.format(Locale.US, "AZ ---° • EL ---° • FOV %.0f°", fov));
         }
+
+        String navSource = latestTelemetry != null
+                ? latestTelemetry.formatStatusModeLabel()
+                : activeFallbackAgent;
+        String coordsStr = latestFix != null
+                ? String.format(
+                        Locale.US,
+                        "%.2f°%s, %.2f°%s",
+                        Math.abs(latestFix.getLatitudeDeg()),
+                        latestFix.getLatitudeDeg() >= 0 ? "N" : "S",
+                        Math.abs(latestFix.getLongitudeDeg()),
+                        latestFix.getLongitudeDeg() >= 0 ? "E" : "W"
+                )
+                : "--.--°, --.--°";
+        String calLabel = orientationFilter.getCalibrationLabel();
+        String calShort = calLabel.startsWith("High")
+                ? "CAL OK"
+                : (calLabel.startsWith("Medium") ? "CAL MED" : "CAL LOW");
+        tvNavGeoStatus.setText(String.format(Locale.US, "%s • %s • %s", navSource, coordsStr, calShort));
     }
 
     private void updateNavicStatusBadge() {
         if (latestTelemetry == null) {
             tvNavicBadge.setText("Searching…");
             viewGnssDot.setBackgroundTintList(ColorStateList.valueOf(Color.rgb(245, 158, 11)));
+            updateMicroTelemetry();
             return;
         }
 
@@ -606,6 +719,7 @@ public class MainActivity extends AppCompatActivity {
                 ? Color.rgb(0, 229, 255)
                 : Color.rgb(245, 158, 11);
         viewGnssDot.setBackgroundTintList(ColorStateList.valueOf(dotColor));
+        updateMicroTelemetry();
     }
 
     private void showGnssDetailsDialog() {

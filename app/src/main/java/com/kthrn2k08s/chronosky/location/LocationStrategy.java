@@ -11,6 +11,9 @@ public interface LocationStrategy {
         void onGnssTelemetryUpdated(GnssTelemetry telemetry);
 
         void onProviderChanged(String activeProviderLabel, boolean isFallback);
+
+        default void onLocationServicesDisabled() {
+        }
     }
 
     void start(Listener listener);

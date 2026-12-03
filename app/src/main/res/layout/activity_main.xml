@@ -141,6 +141,61 @@
                 app:autoSizeTextType="uniform" />
         </LinearLayout>
 
+        <!-- Unobtrusive Navigation Source, Live Coordinates & Sensor Calibration Strip -->
+        <TextView
+            android:id="@+id/tvNavGeoStatus"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_marginTop="4dp"
+            android:layout_marginEnd="6dp"
+            android:ellipsize="end"
+            android:fontFeatureSettings="tnum"
+            android:fontFamily="monospace"
+            android:maxLines="1"
+            android:shadowColor="#CC000000"
+            android:shadowDy="1"
+            android:shadowRadius="4"
+            android:text="Acquiring GNSS • --.--°, --.--° • Sensor Calibration"
+            android:textColor="#CBD5E1"
+            android:textSize="9.5sp"
+            app:layout_constraintEnd_toStartOf="@id/onlineTogglePill"
+            app:layout_constraintStart_toStartOf="@id/gnssStatusPill"
+            app:layout_constraintTop_toBottomOf="@id/gnssStatusPill" />
+
+        <!-- Synchronized Offline / Online API Mode Switch Pill -->
+        <LinearLayout
+            android:id="@+id/onlineTogglePill"
+            android:layout_width="wrap_content"
+            android:layout_height="24dp"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/bg_tier1_pill"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="9dp"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/btnRedLightToggle">
+
+            <View
+                android:id="@+id/viewOnlineDot"
+                android:layout_width="6dp"
+                android:layout_height="6dp"
+                android:background="@drawable/bg_status_dot" />
+
+            <TextView
+                android:id="@+id/tvOnlineBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:fontFamily="monospace"
+                android:text="OFFLINE"
+                android:textColor="#CBD5E1"
+                android:textSize="9.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
         <!-- Detached 38dp Circular Glass Action Buttons: Sky Dome + Search + Night Vision -->
         <ImageButton
             android:id="@+id/btnSkyDomeToggle"

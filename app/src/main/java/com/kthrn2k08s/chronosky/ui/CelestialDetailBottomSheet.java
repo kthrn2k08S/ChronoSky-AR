@@ -1,9 +1,12 @@
 package com.kthrn2k08s.chronosky.ui;
 
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -12,7 +15,10 @@ import androidx.core.content.ContextCompat;
 
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment;
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.materialswitch.MaterialSwitch;
 import com.kthrn2k08s.chronosky.R;
+import com.kthrn2k08s.chronosky.data.AstrometricsDatabaseHelper;
+import com.kthrn2k08s.chronosky.data.OnlineEnrichmentRepository;
 import com.kthrn2k08s.chronosky.domain.CelestialBody;
 import com.kthrn2k08s.chronosky.domain.Constellation;
 import com.kthrn2k08s.chronosky.domain.Dso;
@@ -26,15 +32,22 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
- * Material 3 Bottom Sheet displaying rich, card-formatted astronomical and orbital telemetry
- * for Planets, Constellations, Stars, and the tracked Space Station / Satellites.
+ * Material 3 Bottom Sheet displaying rich, SQLite-backed astronomical and orbital telemetry
+ * for Stars, Constellations, Deep Sky Objects, Planets, Sun, Moon, and Satellites, plus
+ * synchronized Online Mode enrichment (SIMBAD TAP, DSS2 imagery, OpenSky) with local caching.
  */
 public class CelestialDetailBottomSheet extends BottomSheetDialogFragment {
 
     public interface OnGuideTargetListener {
         void onGuideTargetRequested(String bodyId, boolean enableGuidance);
+    }
+
+    public interface OnOnlineModeSyncListener {
+        void onOnlineModeToggled(boolean enabled);
     }
 
     private static final String ARG_ID = "id";
@@ -49,19 +62,41 @@ public class CelestialDetailBottomSheet extends BottomSheetDialogFragment {
     private static final String ARG_METRICS = "metrics";
     private static final String ARG_DESCRIPTION = "description";
     private static final String ARG_IS_GUIDED = "is_guided";
+    private static final String ARG_HIP_ID = "hip_id";
+    private static final String ARG_IAU_CODE = "iau_code";
+    private static final String ARG_ONLINE_ENABLED = "online_enabled";
+    private static final String ARG_OBS_LAT = "obs_lat";
+    private static final String ARG_OBS_LON = "obs_lon";
 
     private static final DateTimeFormatter EPOCH_FMT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'", Locale.US).withZone(ZoneOffset.UTC);
 
     private OnGuideTargetListener guideTargetListener;
+    private OnOnlineModeSyncListener onlineSyncListener;
+    @Nullable
+    private CelestialBody boundBody;
+    private final ExecutorService dbExecutor = Executors.newSingleThreadExecutor();
+    @Nullable
+    private OnlineEnrichmentRepository onlineRepo;
 
-    public static CelestialDetailBottomSheet newInstance(@NonNull CelestialBody body, boolean isCurrentlyGuided) {
+    public static CelestialDetailBottomSheet newInstance(
+            @NonNull CelestialBody body,
+            boolean isCurrentlyGuided,
+            boolean onlineModeEnabled,
+            double observerLatDeg,
+            double observerLonDeg
+    ) {
         CelestialDetailBottomSheet sheet = new CelestialDetailBottomSheet();
+        sheet.boundBody = body;
+
         Bundle args = new Bundle();
         args.putString(ARG_ID, body.getId());
         args.putString(ARG_TITLE, body.getName());
         args.putString(ARG_TYPE, body.getBodyType().name());
         args.putBoolean(ARG_IS_GUIDED, isCurrentlyGuided);
+        args.putBoolean(ARG_ONLINE_ENABLED, onlineModeEnabled);
+        args.putDouble(ARG_OBS_LAT, observerLatDeg);
+        args.putDouble(ARG_OBS_LON, observerLonDeg);
         args.putBoolean(ARG_ABOVE_HORIZON, body.isVisibleAboveHorizon());
         args.putString(ARG_AZ, String.format(Locale.US, "%.1f°", body.getAzimuthDeg()));
         args.putString(ARG_EL, String.format(Locale.US, "%+.1f°", body.getElevationDeg()));
@@ -70,6 +105,7 @@ public class CelestialDetailBottomSheet extends BottomSheetDialogFragment {
 
         if (body instanceof Star) {
             Star s = (Star) body;
+            args.putInt(ARG_HIP_ID, s.getHipId());
             args.putString(ARG_SUBTITLE, s.getDesignation() + " • " + s.getConstellation());
             args.putString(ARG_HEADER, "STELLAR ASTROMETRY");
             args.putString(ARG_METRICS, String.format(
@@ -79,6 +115,7 @@ public class CelestialDetailBottomSheet extends BottomSheetDialogFragment {
             ));
         } else if (body instanceof Constellation) {
             Constellation c = (Constellation) body;
+            args.putString(ARG_IAU_CODE, c.getAbbreviation());
             args.putString(ARG_SUBTITLE, "IAU Code: " + c.getAbbreviation() + " • Sky Asterism");
             args.putString(ARG_HEADER, "CONSTELLATION GEOMETRY");
             args.putString(ARG_METRICS, String.format(
@@ -145,8 +182,16 @@ public class CelestialDetailBottomSheet extends BottomSheetDialogFragment {
         return sheet;
     }
 
+    public static CelestialDetailBottomSheet newInstance(@NonNull CelestialBody body, boolean isCurrentlyGuided) {
+        return newInstance(body, isCurrentlyGuided, false, 0.0, 0.0);
+    }
+
     public void setOnGuideTargetListener(@Nullable OnGuideTargetListener listener) {
         this.guideTargetListener = listener;
+    }
+
+    public void setOnOnlineModeSyncListener(@Nullable OnOnlineModeSyncListener listener) {
+        this.onlineSyncListener = listener;
     }
 
     @Override
@@ -172,12 +217,27 @@ public class CelestialDetailBottomSheet extends BottomSheetDialogFragment {
             return;
         }
         String bodyId = args.getString(ARG_ID, "");
+        String bodyType = args.getString(ARG_TYPE, "");
+        int hipId = args.getInt(ARG_HIP_ID, 0);
+        String iauCode = args.getString(ARG_IAU_CODE, "");
         boolean isGuided = args.getBoolean(ARG_IS_GUIDED, false);
+        boolean onlineEnabled = args.getBoolean(ARG_ONLINE_ENABLED, false);
+        double obsLat = args.getDouble(ARG_OBS_LAT, 0.0);
+        double obsLon = args.getDouble(ARG_OBS_LON, 0.0);
         boolean aboveHorizon = args.getBoolean(ARG_ABOVE_HORIZON, true);
 
-        ((TextView) view.findViewById(R.id.tvDetailTitle)).setText(args.getString(ARG_TITLE, ""));
-        ((TextView) view.findViewById(R.id.tvDetailTypeBadge)).setText(args.getString(ARG_TYPE, ""));
-        ((TextView) view.findViewById(R.id.tvDetailSubtitle)).setText(args.getString(ARG_SUBTITLE, ""));
+        TextView tvTitle = view.findViewById(R.id.tvDetailTitle);
+        TextView tvSubtitle = view.findViewById(R.id.tvDetailSubtitle);
+        TextView tvMetrics = view.findViewById(R.id.tvDetailMetrics);
+        TextView tvDescription = view.findViewById(R.id.tvDetailDescription);
+        TextView tvOnlineBadge = view.findViewById(R.id.tvOnlineSourceBadge);
+        TextView tvOnlineMeta = view.findViewById(R.id.tvOnlineMeta);
+        ImageView ivCutout = view.findViewById(R.id.ivDeepSkyCutout);
+        MaterialSwitch switchOnline = view.findViewById(R.id.switchDetailOnlineMode);
+
+        tvTitle.setText(args.getString(ARG_TITLE, ""));
+        ((TextView) view.findViewById(R.id.tvDetailTypeBadge)).setText(bodyType);
+        tvSubtitle.setText(args.getString(ARG_SUBTITLE, ""));
 
         TextView tvHorizon = view.findViewById(R.id.tvHorizonStatus);
         tvHorizon.setText(aboveHorizon ? "● ABOVE HORIZON" : "○ BELOW HORIZON");
@@ -190,8 +250,56 @@ public class CelestialDetailBottomSheet extends BottomSheetDialogFragment {
         ((TextView) view.findViewById(R.id.tvMetricElevation)).setText(args.getString(ARG_EL, "---"));
         ((TextView) view.findViewById(R.id.tvMetricMagnitude)).setText(args.getString(ARG_MAG, "---"));
         ((TextView) view.findViewById(R.id.tvTelemetryHeader)).setText(args.getString(ARG_HEADER, "TELEMETRY"));
-        ((TextView) view.findViewById(R.id.tvDetailMetrics)).setText(args.getString(ARG_METRICS, ""));
-        ((TextView) view.findViewById(R.id.tvDetailDescription)).setText(args.getString(ARG_DESCRIPTION, ""));
+        tvMetrics.setText(args.getString(ARG_METRICS, ""));
+        tvDescription.setText(args.getString(ARG_DESCRIPTION, ""));
+
+        onlineRepo = new OnlineEnrichmentRepository(requireContext());
+
+        // Async offline SQLite astrometric enrichment (prevents thin info cards)
+        dbExecutor.execute(() -> {
+            AstrometricsDatabaseHelper db = AstrometricsDatabaseHelper.getInstance(requireContext());
+            if ("STAR".equals(bodyType) && hipId > 0) {
+                AstrometricsDatabaseHelper.StarAstrometrics ast = db.getStarByHip(hipId);
+                if (ast != null && isAdded()) {
+                    requireActivity().runOnUiThread(() -> {
+                        String subtitleName = !ast.properName.isEmpty()
+                                ? (!ast.bayerFlam.isEmpty() ? ast.bayerFlam : "HIP " + ast.hipId)
+                                : (!ast.bayerFlam.isEmpty() ? ast.bayerFlam : "Hipparcos #" + ast.hipId);
+                        tvSubtitle.setText(subtitleName + " • " + ast.constellation);
+                        String distLine = ast.distanceLy > 0.0
+                                ? String.format(Locale.US, "%.1f light-years", ast.distanceLy)
+                                : "Parallax Indeterminate";
+                        tvMetrics.setText(String.format(
+                                Locale.US,
+                                "Right Ascension : %.4f h\nDeclination     : %+.4f°\nSpectral Class  : %s (B-V %+.2f)\nPhotosphere     : %,d K\nDistance        : %s\nAbs. Magnitude  : %+.2f (%.2f L☉)\nRadial Velocity : %+.1f km/s",
+                                ast.raHours, ast.decDeg, ast.spectralClass, ast.colorIndexBv,
+                                ast.effectiveTempK, distLine, ast.absMag, ast.luminositySolar, ast.radialVelKms
+                        ));
+                        tvDescription.setText(ast.description);
+                    });
+                }
+            } else if ("CONSTELLATION".equals(bodyType) && !iauCode.isEmpty()) {
+                String myth = db.getConstellationMythology(iauCode);
+                if (myth != null && !myth.isEmpty() && isAdded()) {
+                    requireActivity().runOnUiThread(() -> tvDescription.setText(myth));
+                }
+            } else if ("DSO".equals(bodyType) && !bodyId.isEmpty()) {
+                String dsoDesc = db.getDsoDescription(bodyId);
+                if (dsoDesc != null && !dsoDesc.isEmpty() && isAdded()) {
+                    requireActivity().runOnUiThread(() -> tvDescription.setText(dsoDesc));
+                }
+            }
+        });
+
+        // Synchronized Online Toggle Switch inside Detail Sheet
+        switchOnline.setChecked(onlineEnabled);
+        triggerOnlineLookup(onlineEnabled, obsLat, obsLon, tvOnlineBadge, tvOnlineMeta, ivCutout);
+        switchOnline.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (onlineSyncListener != null) {
+                onlineSyncListener.onOnlineModeToggled(isChecked);
+            }
+            triggerOnlineLookup(isChecked, obsLat, obsLon, tvOnlineBadge, tvOnlineMeta, ivCutout);
+        });
 
         MaterialButton btnGuide = view.findViewById(R.id.btnGuideTarget);
         btnGuide.setText(isGuided ? "Clear Target Guidance" : "Activate Target Finder Arrow");
@@ -201,5 +309,53 @@ public class CelestialDetailBottomSheet extends BottomSheetDialogFragment {
             }
             dismiss();
         });
+    }
+
+    private void triggerOnlineLookup(
+            boolean onlineEnabled,
+            double obsLat,
+            double obsLon,
+            TextView tvBadge,
+            TextView tvMeta,
+            ImageView ivCutout
+    ) {
+        if (onlineRepo == null || boundBody == null) {
+            return;
+        }
+        tvBadge.setText(onlineEnabled ? "SYNCING SIMBAD / DSS2…" : "OFFLINE SQLITE CORE");
+        onlineRepo.fetchOrLoadCached(boundBody, onlineEnabled, obsLat, obsLon, (entry, fromNetwork) -> {
+            if (!isAdded()) {
+                return;
+            }
+            requireActivity().runOnUiThread(() -> {
+                if (entry == null) {
+                    ivCutout.setVisibility(View.GONE);
+                    tvBadge.setText(onlineEnabled ? "ONLINE (NO REMOTE DATA)" : "OFFLINE SQLITE CORE");
+                    tvMeta.setText(onlineEnabled
+                            ? "No extended record returned from remote archive (device may be offline)."
+                            : "Offline core active. Toggle Online API above or on HUD to fetch DSS2 cutouts & SIMBAD metadata.");
+                    return;
+                }
+
+                tvBadge.setText(fromNetwork ? ("ONLINE SYNC • " + entry.source) : ("CACHED LOCAL • " + entry.source));
+                tvMeta.setText(entry.extendedSummary);
+                if (!entry.imagePath.isEmpty()) {
+                    Bitmap bmp = BitmapFactory.decodeFile(entry.imagePath);
+                    if (bmp != null) {
+                        ivCutout.setImageBitmap(bmp);
+                        ivCutout.setVisibility(View.VISIBLE);
+                    }
+                }
+            });
+        });
+    }
+
+    @Override
+    public void onDestroy() {
+        super.onDestroy();
+        dbExecutor.shutdownNow();
+        if (onlineRepo != null) {
+            onlineRepo.shutdown();
+        }
     }
 }

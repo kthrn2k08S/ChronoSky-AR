@@ -1,17 +1,21 @@
 package com.kthrn2k08s.chronosky.location;
 
 import android.annotation.SuppressLint;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.location.GnssStatus;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
 import android.os.Build;
-import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 
 import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
+import androidx.core.location.LocationManagerCompat;
 
 /**
  * LocationStrategy that prioritizes hardware GNSS with GnssStatus.Callback monitoring
@@ -25,6 +29,7 @@ public class NavicPriorityStrategy implements LocationStrategy {
     private static final float GPS_MIN_DISTANCE_M = 0f;
     private static final long FALLBACK_TIMEOUT_MS = 10000L;
 
+    private final Context appContext;
     private final LocationManager locationManager;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
@@ -32,6 +37,16 @@ public class NavicPriorityStrategy implements LocationStrategy {
     private boolean running = false;
     private boolean hasHardwareGpsFix = false;
     private boolean fallbackActive = false;
+    private boolean providerReceiverRegistered = false;
+
+    private final BroadcastReceiver locationModeReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (running && listener != null && !isSystemLocationEnabled()) {
+                listener.onLocationServicesDisabled();
+            }
+        }
+    };
 
     private final Runnable fallbackTimeoutTask = new Runnable() {
         @Override
@@ -108,11 +123,6 @@ public class NavicPriorityStrategy implements LocationStrategy {
         }
 
         @Override
-        public void onStatusChanged(String provider, int status, Bundle extras) {
-            // Deprecated on API 29+, retained for older API compatibility
-        }
-
-        @Override
         public void onProviderEnabled(@NonNull String provider) {
             if (running && LocationManager.GPS_PROVIDER.equals(provider)) {
                 requestGpsUpdates();
@@ -121,6 +131,9 @@ public class NavicPriorityStrategy implements LocationStrategy {
 
         @Override
         public void onProviderDisabled(@NonNull String provider) {
+            if (running && !isSystemLocationEnabled() && listener != null) {
+                listener.onLocationServicesDisabled();
+            }
             if (running && LocationManager.GPS_PROVIDER.equals(provider) && !fallbackActive) {
                 activateFallbackProvider("GPS provider disabled");
             }
@@ -128,12 +141,17 @@ public class NavicPriorityStrategy implements LocationStrategy {
     };
 
     public NavicPriorityStrategy(@NonNull Context context) {
-        this.locationManager = (LocationManager) context.getApplicationContext()
-                .getSystemService(Context.LOCATION_SERVICE);
+        this.appContext = context.getApplicationContext();
+        this.locationManager = (LocationManager) appContext.getSystemService(Context.LOCATION_SERVICE);
+    }
+
+    public boolean isSystemLocationEnabled() {
+        return locationManager != null && LocationManagerCompat.isLocationEnabled(locationManager);
     }
 
     @Override
     @SuppressLint("MissingPermission")
+    @SuppressWarnings("deprecation")
     public void start(@NonNull Listener listener) {
         if (running || locationManager == null) {
             return;
@@ -143,8 +161,23 @@ public class NavicPriorityStrategy implements LocationStrategy {
         this.hasHardwareGpsFix = false;
         this.fallbackActive = false;
 
+        if (!providerReceiverRegistered) {
+            IntentFilter filter = new IntentFilter(LocationManager.PROVIDERS_CHANGED_ACTION);
+            filter.addAction(LocationManager.MODE_CHANGED_ACTION);
+            ContextCompat.registerReceiver(appContext, locationModeReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+            providerReceiverRegistered = true;
+        }
+
+        if (!isSystemLocationEnabled()) {
+            listener.onLocationServicesDisabled();
+        }
+
         try {
-            locationManager.registerGnssStatusCallback(gnssStatusCallback, mainHandler);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                locationManager.registerGnssStatusCallback(ContextCompat.getMainExecutor(appContext), gnssStatusCallback);
+            } else {
+                locationManager.registerGnssStatusCallback(gnssStatusCallback, mainHandler);
+            }
         } catch (SecurityException ignored) {
             // Handled by caller permission flow
         }
@@ -176,6 +209,13 @@ public class NavicPriorityStrategy implements LocationStrategy {
         }
         running = false;
         mainHandler.removeCallbacks(fallbackTimeoutTask);
+        if (providerReceiverRegistered) {
+            try {
+                appContext.unregisterReceiver(locationModeReceiver);
+            } catch (Exception ignored) {
+            }
+            providerReceiverRegistered = false;
+        }
         try {
             locationManager.unregisterGnssStatusCallback(gnssStatusCallback);
         } catch (Exception ignored) {

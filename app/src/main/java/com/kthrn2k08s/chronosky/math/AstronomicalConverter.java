@@ -147,6 +147,22 @@ public final class AstronomicalConverter {
             double observerLonDeg,
             long utcMillis
     ) {
+        double[] out = new double[2];
+        equatorialToHorizontal(raHours, decDeg, observerLatDeg, observerLonDeg, utcMillis, out);
+        return out;
+    }
+
+    /**
+     * Allocation-free overload writing [azimuthDeg, elevationDeg] into {@code outAzEl}.
+     */
+    public static void equatorialToHorizontal(
+            double raHours,
+            double decDeg,
+            double observerLatDeg,
+            double observerLonDeg,
+            long utcMillis,
+            double[] outAzEl
+    ) {
         double gmstRad = computeGmstRad(utcMillis);
         double lstRad = gmstRad + Math.toRadians(observerLonDeg);
         double raRad = Math.toRadians(raHours * 15.0);
@@ -170,9 +186,8 @@ public final class AstronomicalConverter {
         double x = sinDec * cosLat - cosDec * sinLat * cosHa;
         double azRad = Math.atan2(y, x);
 
-        double azDeg = (Math.toDegrees(azRad) + 360.0) % 360.0;
-        double elDeg = Math.toDegrees(altRad);
-        return new double[]{azDeg, elDeg};
+        outAzEl[0] = (Math.toDegrees(azRad) + 360.0) % 360.0;
+        outAzEl[1] = Math.toDegrees(altRad);
     }
 
     /**

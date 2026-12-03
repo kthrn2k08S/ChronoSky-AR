@@ -11,11 +11,14 @@ import com.kthrn2k08s.chronosky.domain.Sun;
 import com.kthrn2k08s.chronosky.location.GnssTelemetry;
 import com.kthrn2k08s.chronosky.math.AstronomicalConverter;
 import com.kthrn2k08s.chronosky.spatial.SpatialStarIndex;
+import com.kthrn2k08s.chronosky.ui.SkyOverlayView;
 
 import org.junit.Test;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileReader;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Collections;
@@ -235,13 +238,17 @@ public class AstronomicalMathTest {
         assertEquals(0.0, AstronomicalConverter.angularSeparationDeg(120.0, 30.0, 120.0, 30.0), 0.001);
         assertEquals(90.0, AstronomicalConverter.angularSeparationDeg(0.0, 0.0, 90.0, 0.0), 0.001);
 
-        // Equatorial <-> Horizontal round-trip
+        // Equatorial <-> Horizontal round-trip (standard + allocation-free overload)
         long utc = Instant.parse("2026-12-03T18:00:00Z").toEpochMilli();
         double lat = 13.0827;
         double lon = 80.2707;
         double targetRaH = 6.75248; // Sirius
         double targetDecDeg = -16.7161;
         double[] azEl = AstronomicalConverter.equatorialToHorizontal(targetRaH, targetDecDeg, lat, lon, utc);
+        double[] zeroAllocAzEl = new double[2];
+        AstronomicalConverter.equatorialToHorizontal(targetRaH, targetDecDeg, lat, lon, utc, zeroAllocAzEl);
+        assertEquals(azEl[0], zeroAllocAzEl[0], 0.0001);
+        assertEquals(azEl[1], zeroAllocAzEl[1], 0.0001);
         double[] recoveredRaDec = new double[2];
         AstronomicalConverter.horizontalToEquatorial(azEl[0], azEl[1], lat, lon, utc, recoveredRaDec);
         assertEquals(targetRaH, recoveredRaDec[0], 0.01);
@@ -274,5 +281,34 @@ public class AstronomicalMathTest {
             assertTrue("Wide field should find bright stars", wideHits > 5);
             assertTrue("Deep zoom magnitude LoD should reveal more stars", deepHits > wideHits);
         }
+
+        // Section 6 wide-angle default FOV (65-75 deg) and zoom limits (15-100 deg)
+        assertTrue(SkyOverlayView.DEFAULT_VERTICAL_FOV_DEG >= 65.0 && SkyOverlayView.DEFAULT_VERTICAL_FOV_DEG <= 75.0);
+        assertEquals(15.0, SkyOverlayView.MIN_VERTICAL_FOV_DEG, 0.001);
+        assertEquals(100.0, SkyOverlayView.MAX_VERTICAL_FOV_DEG, 0.001);
+        assertTrue(SkyOverlayView.computeMaxVisibleMagnitude(15.0) >= 11.5);
+        assertTrue(SkyOverlayView.computeMaxVisibleMagnitude(100.0) < SkyOverlayView.computeMaxVisibleMagnitude(70.0));
+
+        // Bundled Stellarium Western .fab datasets & pre-populated SQLite DB verification
+        File assetDir = quadtreeFile.getParentFile();
+        assertEquals(88, countNonEmptyLines(new File(assetDir, "constellationship.fab")));
+        assertEquals(85, countNonEmptyLines(new File(assetDir, "constellationsart.fab")));
+        assertTrue(countNonEmptyLines(new File(assetDir, "star_names.fab")) >= 600);
+        File dbFile = new File(assetDir, "chronosky_astrometrics.db");
+        assertTrue("Pre-populated SQLite DB must exist", dbFile.exists() && dbFile.length() > 10_000_000L);
+    }
+
+    private static int countNonEmptyLines(File file) throws Exception {
+        assertTrue("Expected asset file: " + file.getName(), file.exists());
+        int count = 0;
+        try (BufferedReader br = new BufferedReader(new FileReader(file))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (!line.trim().isEmpty()) {
+                    count++;
+                }
+            }
+        }
+        return count;
     }
 }
