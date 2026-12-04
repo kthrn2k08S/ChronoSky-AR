@@ -48,6 +48,50 @@ public final class CelestialFactory {
     }
 
     /**
+     * Ultra-fast Tier-1a startup loader (<40ms): loads Solar System bodies, Satellites,
+     * and bright landmark stars (mag <= 3.5) with zero .fab or SQLite blocking.
+     */
+    public static List<CelestialBody> loadInstantLaunchCatalog(Context context) throws IOException, JSONException {
+        AssetManager assets = context.getAssets();
+        List<Star> brightStars = loadStars(assets, 3.5, Collections.emptySet());
+        List<CelestialBody> instant = new ArrayList<>(brightStars.size() + 24);
+        instant.addAll(brightStars);
+        instant.addAll(loadPlanets(assets));
+        instant.addAll(loadSatellites(assets));
+        instant.add(new Sun());
+        instant.add(new Moon());
+        return instant;
+    }
+
+    /**
+     * Tier-1b constellation & anchor loader: resolves all 88 IAU constellations from Stellarium
+     * .fab files and returns the constellations plus faint (mag > 3.5) anchor HIP stars.
+     */
+    public static List<CelestialBody> loadConstellationsAndAnchors(Context context) throws IOException {
+        AssetManager assets = context.getAssets();
+        Set<Integer> requiredAnchorHips = FabConstellationLoader.collectAllAnchorHipIds(assets);
+        List<Star> starsWithAnchors = loadStars(assets, 3.5, requiredAnchorHips);
+
+        Map<Integer, double[]> hipCoords = new HashMap<>(starsWithAnchors.size());
+        List<Star> faintAnchors = new ArrayList<>(starsWithAnchors.size());
+        for (int i = 0; i < starsWithAnchors.size(); i++) {
+            Star s = starsWithAnchors.get(i);
+            if (s.getHipId() > 0) {
+                hipCoords.put(s.getHipId(), new double[]{s.getRaHours(), s.getDecDeg()});
+            }
+            if (s.getMagnitude() > 3.5) {
+                faintAnchors.add(s);
+            }
+        }
+
+        List<Constellation> constellations = FabConstellationLoader.loadConstellationsFromFab(assets, hipCoords);
+        List<CelestialBody> result = new ArrayList<>(constellations.size() + faintAnchors.size());
+        result.addAll(constellations);
+        result.addAll(faintAnchors);
+        return result;
+    }
+
+    /**
      * Tier-1 startup loader: loads Solar System bodies, Satellites, bright landmark stars (mag <= 3.5),
      * AND force-includes all ~691 constellation HIP anchor stars so every constellation line and artwork
      * anchor resolves deterministically on frame 1 (<500ms cold start).

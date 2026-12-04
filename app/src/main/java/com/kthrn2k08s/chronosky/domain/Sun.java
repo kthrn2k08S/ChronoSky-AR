@@ -1,6 +1,6 @@
 package com.kthrn2k08s.chronosky.domain;
 
-import com.kthrn2k08s.chronosky.math.AstronomicalConverter;
+import com.kthrn2k08s.chronosky.math.SolarSystemCalculator;
 
 /**
  * Concrete celestial body representing the Sun, computed offline via Julian Date ephemeris.
@@ -34,16 +34,14 @@ public class Sun extends CelestialBody {
             double observerAltMeters,
             long utcMillis
     ) {
-        double[] ephem = AstronomicalConverter.computeSunEquatorial(utcMillis);
-        this.raHours = ephem[0];
-        this.decDeg = ephem[1];
-        this.eclipticLonDeg = ephem[2];
-        this.distanceAu = ephem[3];
-
-        double[] azEl = AstronomicalConverter.equatorialToHorizontal(
-                raHours, decDeg, observerLatDeg, observerLonDeg, utcMillis
+        SolarSystemCalculator.SolarEphemeris ephem = SolarSystemCalculator.computeSunEphemeris(
+                observerLatDeg, observerLonDeg, utcMillis
         );
-        setHorizontalCoordinates(azEl[0], azEl[1]);
+        this.raHours = ephem.raHours;
+        this.decDeg = ephem.decDeg;
+        this.eclipticLonDeg = ephem.eclipticLonDeg;
+        this.distanceAu = ephem.distanceAu;
+        setHorizontalCoordinates(ephem.azimuthDeg, ephem.elevationDeg);
     }
 
     public double getRaHours() {

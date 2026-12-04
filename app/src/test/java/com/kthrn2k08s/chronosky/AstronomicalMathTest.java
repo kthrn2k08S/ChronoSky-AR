@@ -1,5 +1,6 @@
 package com.kthrn2k08s.chronosky;
 
+import com.kthrn2k08s.chronosky.data.AstrometricsDatabaseHelper;
 import com.kthrn2k08s.chronosky.domain.CanonicalIauRegistry;
 import com.kthrn2k08s.chronosky.domain.Constellation;
 import com.kthrn2k08s.chronosky.domain.ConstellationArt;
@@ -13,7 +14,9 @@ import com.kthrn2k08s.chronosky.domain.Star;
 import com.kthrn2k08s.chronosky.domain.Sun;
 import com.kthrn2k08s.chronosky.location.GnssTelemetry;
 import com.kthrn2k08s.chronosky.math.AstronomicalConverter;
+import com.kthrn2k08s.chronosky.math.SolarSystemCalculator;
 import com.kthrn2k08s.chronosky.spatial.SpatialStarIndex;
+import com.kthrn2k08s.chronosky.ui.QuickSearchBottomSheet;
 import com.kthrn2k08s.chronosky.ui.SkyOverlayView;
 
 import org.junit.Test;
@@ -217,6 +220,35 @@ public class AstronomicalMathTest {
         moon.updateHorizontalCoordinates(13.0827, 80.2707, 10.0, utcMillis);
         assertTrue(moon.getIlluminationPercent() >= 0.0 && moon.getIlluminationPercent() <= 100.0);
         assertTrue(moon.getAzimuthDeg() >= 0.0 && moon.getAzimuthDeg() < 360.0);
+        assertTrue(moon.getDistanceKm() > 350000.0 && moon.getDistanceKm() < 410000.0);
+        assertTrue(moon.getBrightLimbAngleFromZenithDeg() >= 0.0 && moon.getBrightLimbAngleFromZenithDeg() < 360.0);
+        assertFalse(moon.getPhaseName().isEmpty());
+
+        // Verify all 8 Moon phase classifications & outer planet (Uranus/Neptune) ephemeris
+        assertEquals("New Moon", SolarSystemCalculator.classifyMoonPhase(0.8, true));
+        assertEquals("Waxing Crescent", SolarSystemCalculator.classifyMoonPhase(22.0, true));
+        assertEquals("First Quarter (Half Moon)", SolarSystemCalculator.classifyMoonPhase(50.0, true));
+        assertEquals("Waxing Gibbous", SolarSystemCalculator.classifyMoonPhase(78.0, true));
+        assertEquals("Full Moon", SolarSystemCalculator.classifyMoonPhase(99.2, false));
+        assertEquals("Waning Gibbous", SolarSystemCalculator.classifyMoonPhase(78.0, false));
+        assertEquals("Last Quarter (Half Moon)", SolarSystemCalculator.classifyMoonPhase(50.0, false));
+        assertEquals("Waning Crescent", SolarSystemCalculator.classifyMoonPhase(22.0, false));
+
+        Planet uranus = new Planet(
+                "planet_uranus", "Uranus", 5.7, "#7DD3FC", 50724, 30688.5, 28, -195,
+                19.191264, 0.047168, 0.76986, 74.22988, 96.7344, 142.2679, 0.011731294, "Uranus"
+        );
+        uranus.updateHorizontalCoordinates(13.0827, 80.2707, 10.0, utcMillis);
+        assertTrue(uranus.getDistanceAu() > 17.5 && uranus.getDistanceAu() < 21.5);
+        assertTrue(uranus.getMagnitude() > 4.5 && uranus.getMagnitude() < 6.5);
+
+        Planet neptune = new Planet(
+                "planet_neptune", "Neptune", 7.8, "#60A5FA", 49244, 60195.0, 16, -200,
+                30.068963, 0.008586, 1.76917, 131.72169, 273.2497, 259.9087, 0.005981140, "Neptune"
+        );
+        neptune.updateHorizontalCoordinates(13.0827, 80.2707, 10.0, utcMillis);
+        assertTrue(neptune.getDistanceAu() > 28.0 && neptune.getDistanceAu() < 32.0);
+        assertTrue(neptune.getMagnitude() > 7.0 && neptune.getMagnitude() < 8.5);
 
         ConstellationArt art = new ConstellationArt(
                 "constellations_art/orion.png", 512, 512,
@@ -269,31 +301,76 @@ public class AstronomicalMathTest {
         GnssTelemetry gpsOnly = new GnssTelemetry(12, 8, 0, 0, 8, 0, 0, 0);
         assertEquals("GPS Fallback", gpsOnly.formatStatusModeLabel());
 
-        // SpatialStarIndex binary quadtree loading & Sirius cone query
-        File quadtreeFile = new File("src/main/assets/star_quadtree.bin");
+        // SpatialStarIndex 500k+ binary quadtree loading & Sirius cone query
+        File quadtreeFile = new File("src/main/assets/" + SpatialStarIndex.ASSET_NAME_500K);
         if (!quadtreeFile.exists()) {
-            quadtreeFile = new File("app/src/main/assets/star_quadtree.bin");
+            quadtreeFile = new File("app/src/main/assets/" + SpatialStarIndex.ASSET_NAME_500K);
         }
-        assertTrue("star_quadtree.bin should exist", quadtreeFile.exists());
+        assertTrue("stars_500k_quadtree.bin should exist", quadtreeFile.exists());
         try (FileInputStream fis = new FileInputStream(quadtreeFile)) {
             SpatialStarIndex index = SpatialStarIndex.loadFromStream(fis);
-            assertTrue("Expected 118k+ stars in binary quadtree", index.getNumStars() > 110000);
-            int[] hitBuf = new int[2000];
+            assertTrue("Expected >= 500,000 real stars in 500k binary quadtree, got " + index.getNumStars(), index.getNumStars() >= 500000);
+            int[] hitBuf = new int[4000];
             int wideHits = index.queryCone(targetRaH, targetDecDeg, 12.0, 6.0, hitBuf, hitBuf.length);
             int deepHits = index.queryCone(targetRaH, targetDecDeg, 12.0, 11.5, hitBuf, hitBuf.length);
             assertTrue("Wide field should find bright stars", wideHits > 5);
             assertTrue("Deep zoom magnitude LoD should reveal more stars", deepHits > wideHits);
+
+            boolean sawHipOrTyc = false;
+            for (int i = 0; i < deepHits; i++) {
+                String lbl = index.getStarCatalogLabel(hitBuf[i]);
+                if (lbl.startsWith("HIP ") || lbl.startsWith("TYC ")) {
+                    sawHipOrTyc = true;
+                    break;
+                }
+            }
+            assertTrue("Expected real HIP or TYC catalog identifiers in 500k quadtree", sawHipOrTyc);
         }
 
-        // Wide-angle default FOV (70 deg), 20x magnification (3.5 deg), LoD strictness & MAX 1 cap
+        // Physical blackbody (B-V) spectral colors & TYC query parsing
+        assertTrue(SpatialStarIndex.bvToSpectralArgb(-0.25f) != SpatialStarIndex.bvToSpectralArgb(1.50f));
+        assertEquals("TYC 1234-567-1", AstrometricsDatabaseHelper.extractTycPrefixIfTycQuery("TYC 1234-567-1"));
+        assertEquals("TYC 1234-567", AstrometricsDatabaseHelper.extractTycPrefixIfTycQuery("1234-567"));
+
+        // Edge-Orbiting Navigation Guide turn formatting & aligned lock transition
+        assertEquals("Pluto • 124° ↘ Turn Right & Down", SkyOverlayView.formatNavigationGuidanceText("Pluto", 124.0, 0.7, -0.7));
+        assertEquals("Sun • 18° ↗", SkyOverlayView.formatNavigationGuidanceText("Sun", 18.0, 0.7, 0.7));
+        assertEquals("Sirius • 3.2° ALIGNED", SkyOverlayView.formatNavigationGuidanceText("Sirius", 3.2, 0.1, 0.1));
+
+        // Wide-angle default FOV (70 deg), 0.7x..30.0x magnification (70/30 deg), natural 6.0..12.0 LoD & MAX 1 cap
         assertEquals(70.0, SkyOverlayView.DEFAULT_VERTICAL_FOV_DEG, 0.001);
-        assertEquals(3.5, SkyOverlayView.MIN_VERTICAL_FOV_DEG, 0.001);
+        assertEquals(70.0 / 30.0, SkyOverlayView.MIN_VERTICAL_FOV_DEG, 0.001);
         assertEquals(100.0, SkyOverlayView.MAX_VERTICAL_FOV_DEG, 0.001);
         assertEquals(1, SkyOverlayView.MAX_ACTIVE_CONSTELLATIONS);
-        assertEquals(20.0, SkyOverlayView.computeZoomFactor(3.5), 0.05);
-        assertEquals(2.5, SkyOverlayView.computeMaxVisibleMagnitude(70.0), 0.001);
-        assertTrue(SkyOverlayView.computeMaxVisibleMagnitude(3.5) >= 12.0);
-        assertTrue(SkyOverlayView.computeMaxVisibleMagnitude(40.0) > SkyOverlayView.computeMaxVisibleMagnitude(70.0));
+        assertEquals(30.0, SkyOverlayView.computeZoomFactor(SkyOverlayView.MIN_VERTICAL_FOV_DEG), 0.05);
+        assertEquals(0.7, SkyOverlayView.computeZoomFactor(SkyOverlayView.MAX_VERTICAL_FOV_DEG), 0.01);
+        assertEquals(6.0, SkyOverlayView.computeMaxVisibleMagnitude(100.0), 0.001);
+        assertEquals(6.0, SkyOverlayView.computeMaxVisibleMagnitude(70.0), 0.001);
+        assertEquals(6.0, SkyOverlayView.computeMaxVisibleMagnitude(70.0 / 1.4), 0.001);
+        assertEquals(12.0, SkyOverlayView.computeMaxVisibleMagnitude(SkyOverlayView.MIN_VERTICAL_FOV_DEG), 0.01);
+        assertTrue(SkyOverlayView.computeMaxVisibleMagnitude(14.0) > SkyOverlayView.computeMaxVisibleMagnitude(70.0));
+        assertEquals(4.3, SkyOverlayView.computeMaxVisibleDsoMagnitude(70.0), 0.01);
+        assertTrue(SkyOverlayView.computeMaxVisibleDsoMagnitude(SkyOverlayView.MIN_VERTICAL_FOV_DEG) >= 11.5);
+
+        // Clean wide sky (<1.5x suppresses star & DSO text clutter) + zoom-progressive label tiers
+        assertTrue(SkyOverlayView.computeMaxStarLabelMagnitude(0.7) < 0.0);
+        assertTrue(SkyOverlayView.computeMaxStarLabelMagnitude(1.4) < 0.0);
+        assertEquals(1.5, SkyOverlayView.computeMaxStarLabelMagnitude(1.8), 0.001);
+        assertEquals(3.5, SkyOverlayView.computeMaxStarLabelMagnitude(3.5), 0.001);
+        assertEquals(6.5, SkyOverlayView.computeMaxStarLabelMagnitude(8.0), 0.001);
+        assertEquals(12.0, SkyOverlayView.computeMaxStarLabelMagnitude(20.0), 0.001);
+
+        assertTrue(SkyOverlayView.computeMaxDsoLabelMagnitude(1.0) < 0.0);
+        assertEquals(4.3, SkyOverlayView.computeMaxDsoLabelMagnitude(1.8), 0.001);
+        assertEquals(7.0, SkyOverlayView.computeMaxDsoLabelMagnitude(3.5), 0.001);
+        assertEquals(9.5, SkyOverlayView.computeMaxDsoLabelMagnitude(8.0), 0.001);
+        assertEquals(12.0, SkyOverlayView.computeMaxDsoLabelMagnitude(20.0), 0.001);
+
+        // Oversized constellation artwork clamping (e.g. Andromeda 3.27x image expansion at 0.7x)
+        float maxAndSpanWide = SkyOverlayView.computeMaxAllowedArtworkSpanPx(420f, 220f, 1080, 2400, 100.0);
+        assertTrue("Wide-zoom artwork span must clamp snugly to constellation lines", maxAndSpanWide <= 600f);
+        float maxAndSpanZoomed = SkyOverlayView.computeMaxAllowedArtworkSpanPx(4200f, 2200f, 1080, 2400, 10.0);
+        assertTrue("Deep-zoom artwork span must scale proportionally with stars", maxAndSpanZoomed > maxAndSpanWide * 5f);
 
         // Bundled Stellarium Western .fab datasets (88/88 art + name parity) & pre-populated SQLite DB verification
         File assetDir = quadtreeFile.getParentFile();
@@ -320,13 +397,41 @@ public class AstronomicalMathTest {
         assertEquals("horlogium", ConstellationArtResolver.resolveCanonicalStem("Horologium"));
         assertEquals("canesvenatici", ConstellationArtResolver.resolveCanonicalStem("Canes Venatici"));
 
-        // DSO Galaxy classification & catalog purity (0 LDN / LBN / Barnard / dn entries in dso.json)
+        // DSO Galaxy classification & catalog purity (exact 215 verified DSOs, 0 LDN / LBN / Barnard / dn entries)
         Dso m31 = new Dso("dso_m31", "M31 (Andromeda Galaxy)", "NGC 224", "s", 0.712, 41.27, 3.4, 178.0, "Andromeda");
         assertTrue(m31.isGalaxy());
         String dsoText = readAllText(new File(assetDir, "dso.json"));
+        int dsoCount = countOccurrences(dsoText, "\"dsoType\"");
+        assertEquals("Expected exact 215 verified DSOs in dso.json", 215, dsoCount);
         assertFalse("Purged LDN must not exist in dso.json", dsoText.contains("\"LDN"));
         assertFalse("Purged LBN must not exist in dso.json", dsoText.contains("\"LBN"));
+        assertFalse("Purged Barnard dark nebulae must not exist in dso.json", dsoText.contains("Barnard"));
         assertFalse("Purged dark nebula type dn must not exist in dso.json", dsoText.contains("\"dsoType\":\"dn\""));
+        String planetsText = readAllText(new File(assetDir, "planets.json"));
+        assertEquals("Expected all 8 bodies (Mercury..Neptune + Pluto) in planets.json", 8, countOccurrences(planetsText, "\"id\""));
+        assertTrue(planetsText.contains("\"Uranus\""));
+        assertTrue(planetsText.contains("\"Neptune\""));
+        assertTrue(planetsText.contains("\"Pluto\""));
+        assertTrue(planetsText.contains("#B5B0A8"));
+        assertTrue(planetsText.contains("#FFF3D1"));
+        assertTrue(planetsText.contains("#E2583E"));
+        assertTrue(planetsText.contains("#E3B787"));
+        assertTrue(planetsText.contains("#EAD39C"));
+        assertTrue(planetsText.contains("#8CE0E8"));
+        assertTrue(planetsText.contains("#3F6CE8"));
+        assertTrue(planetsText.contains("#C9B39B"));
+
+        // Unified Search Everything normalization & badge formatting
+        assertEquals("32349", AstrometricsDatabaseHelper.extractHipDigitsIfNumericQuery("HIP 32349"));
+        assertEquals("32349", AstrometricsDatabaseHelper.extractHipDigitsIfNumericQuery("32349"));
+        assertEquals("", AstrometricsDatabaseHelper.extractHipDigitsIfNumericQuery("Alpha Cen"));
+        assertEquals("alp%cen", AstrometricsDatabaseHelper.normalizeGreekAbbreviationsForSqlLike("Alpha Cen"));
+        assertEquals("bet%ori", AstrometricsDatabaseHelper.normalizeGreekAbbreviationsForSqlLike("Beta Ori"));
+        assertEquals("GALAXY", QuickSearchBottomSheet.formatCategoryBadge(m31));
+        assertEquals("NEBULA", QuickSearchBottomSheet.formatCategoryBadge(m42));
+        Dso m45 = new Dso("dso_m45", "M45 (Pleiades)", "M45", "oc", 3.79, 24.1, 1.2, 110.0, "Pleiades");
+        assertEquals("CLUSTER", QuickSearchBottomSheet.formatCategoryBadge(m45));
+        assertEquals("STAR • SOL", QuickSearchBottomSheet.formatCategoryBadge(new Sun()));
     }
 
     private static String readAllText(File file) throws Exception {
@@ -350,6 +455,16 @@ public class AstronomicalMathTest {
                     count++;
                 }
             }
+        }
+        return count;
+    }
+
+    private static int countOccurrences(String text, String token) {
+        int count = 0;
+        int idx = 0;
+        while ((idx = text.indexOf(token, idx)) != -1) {
+            count++;
+            idx += token.length();
         }
         return count;
     }
@@ -449,5 +564,78 @@ public class AstronomicalMathTest {
                 list, carina.getAzimuthDeg(), carina.getElevationDeg(), 16.0, false, null
         );
         assertEquals("All-Sky X-Ray must still allow below-horizon constellation focus", 0, visibleInXray);
+    }
+
+    @Test
+    public void testSolarSystem10BodiesClampedElevationAndInstantSearch() throws Exception {
+        long utcMillis = Instant.parse("2026-12-03T18:30:00Z").toEpochMilli();
+        List<com.kthrn2k08s.chronosky.domain.CelestialBody> solar = SolarSystemCalculator.createAllSolarSystemBodies(
+                SolarSystemCalculator.DEFAULT_FALLBACK_LAT_DEG,
+                SolarSystemCalculator.DEFAULT_FALLBACK_LON_DEG,
+                10.0,
+                utcMillis
+        );
+        assertEquals("Expected 10 Solar System bodies (Sun, Moon, Mercury..Pluto)", 10, solar.size());
+
+        boolean sawSun = false;
+        boolean sawMoon = false;
+        boolean sawPluto = false;
+        for (com.kthrn2k08s.chronosky.domain.CelestialBody b : solar) {
+            assertTrue("Azimuth out of range for " + b.getName(), b.getAzimuthDeg() >= 0.0 && b.getAzimuthDeg() < 360.0);
+            assertTrue("Elevation out of range for " + b.getName(), b.getElevationDeg() >= -90.0 && b.getElevationDeg() <= 90.0);
+            if (b instanceof Sun) {
+                sawSun = true;
+            } else if (b instanceof Moon) {
+                sawMoon = true;
+                Moon m = (Moon) b;
+                assertFalse("Moon phase name must not be empty", m.getPhaseName().trim().isEmpty());
+                assertTrue(m.getIlluminationPercent() >= 0.0 && m.getIlluminationPercent() <= 100.0);
+            } else if ("planet_pluto".equals(b.getId())) {
+                sawPluto = true;
+                assertEquals("#C9B39B", ((Planet) b).getColorHex());
+                assertTrue("Pluto apparent mag should be realistic ~13-16", b.getMagnitude() > 12.0 && b.getMagnitude() < 16.5);
+            }
+        }
+        assertTrue(sawSun && sawMoon && sawPluto);
+
+        // OrientationFilter elevation telemetry must stay strictly clamped inside [-90, +90]
+        float[] uprightNorth = {1f, 0f, 0f, 0f, 0f, -1f, 0f, 1f, 0f};
+        float[] zenith = {1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, -1f};
+        float[] nadir = {1f, 0f, 0f, 0f, -1f, 0f, 0f, 0f, 1f};
+        float[] steepDown22 = {1f, 0f, 0f, 0f, 0.927f, 0.375f, 0f, -0.375f, 0.927f};
+
+        assertEquals(0f, com.kthrn2k08s.chronosky.sensor.OrientationFilter.computeCameraElevationDeg(uprightNorth), 0.1f);
+        assertEquals(90f, com.kthrn2k08s.chronosky.sensor.OrientationFilter.computeCameraElevationDeg(zenith), 0.1f);
+        assertEquals(-90f, com.kthrn2k08s.chronosky.sensor.OrientationFilter.computeCameraElevationDeg(nadir), 0.1f);
+        float tiltedEl = com.kthrn2k08s.chronosky.sensor.OrientationFilter.computeCameraElevationDeg(steepDown22);
+        assertTrue("Elevation must strictly stay in [-90, +90], got " + tiltedEl, tiltedEl >= -90f && tiltedEl <= 90f);
+
+        // Unified search must return Moon, Sun, and Pluto in <5ms even with an empty catalog
+        List<com.kthrn2k08s.chronosky.domain.CelestialBody> moonHits = QuickSearchBottomSheet.filterInMemoryCatalog(
+                java.util.Collections.emptyList(), "moon", 13.04, 80.05, 10.0, utcMillis
+        );
+        assertFalse("Searching 'moon' must never return 0 results", moonHits.isEmpty());
+        assertEquals("moon_luna", moonHits.get(0).getId());
+
+        List<com.kthrn2k08s.chronosky.domain.CelestialBody> sunHits = QuickSearchBottomSheet.filterInMemoryCatalog(
+                java.util.Collections.emptyList(), "sun", 13.04, 80.05, 10.0, utcMillis
+        );
+        assertFalse("Searching 'sun' must never return 0 results", sunHits.isEmpty());
+        assertEquals("sun_sol", sunHits.get(0).getId());
+
+        List<com.kthrn2k08s.chronosky.domain.CelestialBody> plutoHits = QuickSearchBottomSheet.filterInMemoryCatalog(
+                java.util.Collections.emptyList(), "pluto", 13.04, 80.05, 10.0, utcMillis
+        );
+        assertFalse("Searching 'pluto' must never return 0 results", plutoHits.isEmpty());
+        assertEquals("planet_pluto", plutoHits.get(0).getId());
+
+        // Version 3.0.0 check
+        File gradleFile = new File("build.gradle.kts");
+        if (!gradleFile.exists() || !readAllText(gradleFile).contains("versionName")) {
+            gradleFile = new File("app/build.gradle.kts");
+        }
+        String gradleText = readAllText(gradleFile);
+        assertTrue("Expected versionCode = 3", gradleText.contains("versionCode = 3"));
+        assertTrue("Expected versionName = \"3.0.0\"", gradleText.contains("versionName = \"3.0.0\""));
     }
 }

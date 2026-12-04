@@ -153,12 +153,18 @@ public class CelestialDetailBottomSheet extends BottomSheetDialogFragment {
             ));
         } else if (body instanceof Moon) {
             Moon moon = (Moon) body;
-            args.putString(ARG_SUBTITLE, "Earth's Natural Satellite");
-            args.putString(ARG_HEADER, "LUNAR EPHEMERIS");
+            args.putString(ARG_SUBTITLE, moon.getPhaseName() + " • " + (moon.isWaxing() ? "Waxing Cycle" : "Waning Cycle"));
+            args.putString(ARG_HEADER, "TOPOCENTRIC LUNAR EPHEMERIS");
             args.putString(ARG_METRICS, String.format(
                     Locale.US,
-                    "Right Ascension : %.4f h\nDeclination     : %+.4f°\nIllumination    : %.1f%%",
-                    moon.getRaHours(), moon.getDecDeg(), moon.getIlluminationPercent()
+                    "Phase           : %s\nIllumination    : %.1f%%\nElongation      : %.1f°\nLimb Angle      : %.1f° (from Zenith)\nEarth Distance  : %,.0f km\nRight Ascension : %.4f h\nDeclination     : %+.4f°",
+                    moon.getPhaseName(),
+                    moon.getIlluminationPercent(),
+                    moon.getElongationDeg(),
+                    moon.getBrightLimbAngleFromZenithDeg(),
+                    moon.getDistanceKm(),
+                    moon.getRaHours(),
+                    moon.getDecDeg()
             ));
         } else if (body instanceof Satellite) {
             Satellite sat = (Satellite) body;
@@ -258,24 +264,33 @@ public class CelestialDetailBottomSheet extends BottomSheetDialogFragment {
         // Async offline SQLite astrometric enrichment (prevents thin info cards)
         dbExecutor.execute(() -> {
             AstrometricsDatabaseHelper db = AstrometricsDatabaseHelper.getInstance(requireContext());
-            if ("STAR".equals(bodyType) && hipId > 0) {
-                AstrometricsDatabaseHelper.StarAstrometrics ast = db.getStarByHip(hipId);
+            if ("STAR".equals(bodyType)) {
+                AstrometricsDatabaseHelper.StarAstrometrics ast = null;
+                if (hipId > 0) {
+                    ast = db.getStarByHip(hipId);
+                } else if (bodyId.startsWith("star_tyc_")) {
+                    ast = db.getStarByTyc(bodyId.substring("star_tyc_".length()).replace('_', ' '));
+                }
                 if (ast != null && isAdded()) {
+                    final AstrometricsDatabaseHelper.StarAstrometrics found = ast;
                     requireActivity().runOnUiThread(() -> {
-                        String subtitleName = !ast.properName.isEmpty()
-                                ? (!ast.bayerFlam.isEmpty() ? ast.bayerFlam : "HIP " + ast.hipId)
-                                : (!ast.bayerFlam.isEmpty() ? ast.bayerFlam : "Hipparcos #" + ast.hipId);
-                        tvSubtitle.setText(subtitleName + " • " + ast.constellation);
-                        String distLine = ast.distanceLy > 0.0
-                                ? String.format(Locale.US, "%.1f light-years", ast.distanceLy)
-                                : "Parallax Indeterminate";
+                        String catalogId = found.hipId > 0
+                                ? "HIP " + found.hipId
+                                : (!found.tycId.isEmpty() ? found.tycId : "Tycho-2");
+                        String subtitleName = !found.properName.isEmpty()
+                                ? (!found.bayerFlam.isEmpty() ? found.bayerFlam : catalogId)
+                                : (!found.bayerFlam.isEmpty() ? found.bayerFlam : catalogId);
+                        tvSubtitle.setText(subtitleName + " • " + found.constellation);
+                        String distLine = found.distanceLy > 0.0
+                                ? String.format(Locale.US, "%.1f light-years", found.distanceLy)
+                                : "Tycho-2 Astrometric Position";
                         tvMetrics.setText(String.format(
                                 Locale.US,
                                 "Right Ascension : %.4f h\nDeclination     : %+.4f°\nSpectral Class  : %s (B-V %+.2f)\nPhotosphere     : %,d K\nDistance        : %s\nAbs. Magnitude  : %+.2f (%.2f L☉)\nRadial Velocity : %+.1f km/s",
-                                ast.raHours, ast.decDeg, ast.spectralClass, ast.colorIndexBv,
-                                ast.effectiveTempK, distLine, ast.absMag, ast.luminositySolar, ast.radialVelKms
+                                found.raHours, found.decDeg, found.spectralClass, found.colorIndexBv,
+                                found.effectiveTempK, distLine, found.absMag, found.luminositySolar, found.radialVelKms
                         ));
-                        tvDescription.setText(ast.description);
+                        tvDescription.setText(found.description);
                     });
                 }
             } else if ("CONSTELLATION".equals(bodyType) && !iauCode.isEmpty()) {

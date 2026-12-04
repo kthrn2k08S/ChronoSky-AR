@@ -130,11 +130,46 @@ public class OrientationFilter implements SensorEventListener {
         }
 
         SensorManager.getOrientation(smoothedRotationMatrix, orientationAngles);
-        float azimuthDeg = (float) ((Math.toDegrees(orientationAngles[0]) + 360.0) % 360.0);
-        // Rear camera elevation: when phone is held upright looking at horizon, pitch is ~ -90 deg
-        float pitchDeg = (float) Math.toDegrees(-orientationAngles[1]) - 90f;
+        float azimuthDeg = computeCameraAzimuthDeg(smoothedRotationMatrix, orientationAngles[0]);
+        float pitchDeg = computeCameraElevationDeg(smoothedRotationMatrix);
 
         listener.onOrientationUpdated(smoothedRotationMatrix, azimuthDeg, pitchDeg);
+    }
+
+    /**
+     * Extracts rear-camera optical-axis azimuth in degrees [0, 360) from the 3x3 world rotation matrix.
+     */
+    public static float computeCameraAzimuthDeg(float[] m, float fallbackAzimuthRad) {
+        if (m == null || m.length < 9) {
+            return (float) ((Math.toDegrees(fallbackAzimuthRad) + 360.0) % 360.0);
+        }
+        double wx = -m[2];
+        double wy = -m[5];
+        if (wx * wx + wy * wy < 1e-6) {
+            return (float) ((Math.toDegrees(fallbackAzimuthRad) + 360.0) % 360.0);
+        }
+        float az = (float) ((Math.toDegrees(Math.atan2(wx, wy)) + 360.0) % 360.0);
+        return Float.isFinite(az) ? az : 0f;
+    }
+
+    /**
+     * Extracts rear-camera optical-axis elevation in degrees strictly clamped to [-90, +90].
+     * Horizon = 0 deg, straight up at zenith = +90 deg, straight down at nadir = -90 deg.
+     */
+    public static float computeCameraElevationDeg(float[] m) {
+        if (m == null || m.length < 9) {
+            return 0f;
+        }
+        double wx = -m[2];
+        double wy = -m[5];
+        double wz = -m[8];
+        double norm = Math.sqrt(wx * wx + wy * wy + wz * wz);
+        if (norm < 1e-6 || !Double.isFinite(norm)) {
+            return 0f;
+        }
+        double sinEl = Math.max(-1.0, Math.min(1.0, wz / norm));
+        float elDeg = (float) Math.toDegrees(Math.asin(sinEl));
+        return Math.max(-90.0f, Math.min(90.0f, elDeg));
     }
 
     /**

@@ -274,7 +274,7 @@ public final class OnlineEnrichmentRepository {
             conn = (HttpURLConnection) url.openConnection();
             conn.setConnectTimeout(5000);
             conn.setReadTimeout(6500);
-            conn.setRequestProperty("User-Agent", "ChronoSkyAR-Android/2.0");
+            conn.setRequestProperty("User-Agent", "ChronoSkyAR-Android/3.0.0");
             if (conn.getResponseCode() != HttpURLConnection.HTTP_OK) {
                 return null;
             }
@@ -308,7 +308,7 @@ public final class OnlineEnrichmentRepository {
             conn = (HttpURLConnection) url.openConnection();
             conn.setConnectTimeout(5000);
             conn.setReadTimeout(7500);
-            conn.setRequestProperty("User-Agent", "ChronoSkyAR-Android/2.0");
+            conn.setRequestProperty("User-Agent", "ChronoSkyAR-Android/3.0.0");
             if (conn.getResponseCode() != HttpURLConnection.HTTP_OK) {
                 return "";
             }

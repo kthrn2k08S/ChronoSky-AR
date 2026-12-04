@@ -17,7 +17,7 @@
     <com.google.android.material.textfield.TextInputLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:hint="Search stars, constellations, satellites…"
+        android:hint="Search Sun, Moon, planets, 88 constellations, 215 DSOs, 118k stars…"
         app:boxBackgroundColor="@color/glass_surface"
         app:boxStrokeColor="@color/sky_cyan">
 

@@ -8,12 +8,12 @@
     android:background="@color/space_void"
     tools:context=".MainActivity">
 
-    <!-- Live CameraX Viewfinder -->
+    <!-- Live CameraX Viewfinder (TextureView-backed compatible mode for seamless Window alpha compositing) -->
     <androidx.camera.view.PreviewView
         android:id="@+id/cameraPreviewView"
         android:layout_width="0dp"
         android:layout_height="0dp"
-        app:implementationMode="performance"
+        app:implementationMode="compatible"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
@@ -47,16 +47,6 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
-    <!-- AR Celestial Overlay -->
-    <com.kthrn2k08s.chronosky.ui.SkyOverlayView
-        android:id="@+id/skyOverlayView"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
-
     <!-- Subtle Top Status Bar Gradient Scrim (#80050914 fading to transparent over 48dp) -->
     <View
         android:id="@+id/topGradientScrim"
@@ -65,6 +55,16 @@
         android:background="@drawable/bg_top_scrim"
         android:clickable="false"
         android:focusable="false"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <!-- AR Celestial Overlay -->
+    <com.kthrn2k08s.chronosky.ui.SkyOverlayView
+        android:id="@+id/skyOverlayView"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
@@ -133,7 +133,7 @@
                 android:fontFamily="sans-serif-medium"
                 android:gravity="center_vertical|end"
                 android:maxLines="1"
-                android:text="AZ ---° • EL ---°"
+                android:text="AZ ---° • EL ---° • 1.0x"
                 android:textColor="#F8FAFC"
                 app:autoSizeMaxTextSize="11.5sp"
                 app:autoSizeMinTextSize="9.5sp"

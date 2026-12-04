@@ -14,6 +14,9 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 
 /**
@@ -26,6 +29,7 @@ public final class AstrometricsDatabaseHelper {
 
     public static final class StarAstrometrics {
         public final int hipId;
+        public final String tycId;
         public final String properName;
         public final String bayerFlam;
         public final String constellation;
@@ -42,12 +46,13 @@ public final class AstrometricsDatabaseHelper {
         public final String description;
 
         StarAstrometrics(
-                int hipId, String properName, String bayerFlam, String constellation,
+                int hipId, String tycId, String properName, String bayerFlam, String constellation,
                 double raHours, double decDeg, double magnitude, double absMag,
                 String spectralClass, double colorIndexBv, int effectiveTempK,
                 double distanceLy, double luminositySolar, double radialVelKms, String description
         ) {
             this.hipId = hipId;
+            this.tycId = tycId != null ? tycId : "";
             this.properName = properName;
             this.bayerFlam = bayerFlam;
             this.constellation = constellation;
@@ -94,9 +99,9 @@ public final class AstrometricsDatabaseHelper {
     }
 
     private static final String ASSET_DB_NAME = "chronosky_astrometrics.db";
-    private static final String LOCAL_DB_NAME = "chronosky_astrometrics_v3.db";
+    private static final String LOCAL_DB_NAME = "chronosky_astrometrics_v4.db";
     private static final String PREF_NAME = "chronosky_db_prefs";
-    private static final String PREF_DB_READY_KEY = "db_extracted_v3";
+    private static final String PREF_DB_READY_KEY = "db_extracted_v4";
 
     private static volatile AstrometricsDatabaseHelper instance;
     private final Context appContext;
@@ -142,13 +147,24 @@ public final class AstrometricsDatabaseHelper {
         }
         executor.execute(() -> {
             try {
-                getDatabase();
+                SQLiteDatabase db = getDatabase();
+                ensureSearchIndexes(db);
                 if (onReady != null) {
                     onReady.run();
                 }
             } catch (Exception ignored) {
             }
         });
+    }
+
+    private void ensureSearchIndexes(@NonNull SQLiteDatabase db) {
+        try {
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_stars_hip ON stars_astrometrics(hip_id)");
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_stars_tyc ON stars_astrometrics(tyc_id)");
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_stars_proper_mag ON stars_astrometrics(proper_name, magnitude)");
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_stars_bayer_mag ON stars_astrometrics(bayer_flam, magnitude)");
+        } catch (Exception ignored) {
+        }
     }
 
     @NonNull
@@ -197,6 +213,194 @@ public final class AstrometricsDatabaseHelper {
         }
     }
 
+    @NonNull
+    public List<StarAstrometrics> searchStars(@NonNull String rawQuery, int limit) {
+        List<StarAstrometrics> results = new ArrayList<>();
+        String q = rawQuery.trim();
+        if (q.isEmpty() || limit <= 0) {
+            return results;
+        }
+        try {
+            SQLiteDatabase db = getDatabase();
+            String tycPrefix = extractTycPrefixIfTycQuery(q);
+            if (!tycPrefix.isEmpty()) {
+                String exactTyc = tycPrefix;
+                String tycLike = tycPrefix + "%";
+                String sql = "SELECT hip_id, proper_name, bayer_flam, constellation, ra_hours, dec_deg, "
+                        + "magnitude, abs_mag, spectral_class, color_index_bv, effective_temp_k, "
+                        + "distance_ly, luminosity_solar, radial_vel_kms, description, tyc_id "
+                        + "FROM stars_astrometrics "
+                        + "WHERE tyc_id = ? OR tyc_id LIKE ? "
+                        + "ORDER BY CASE WHEN tyc_id = ? THEN 0 ELSE 1 END, magnitude ASC "
+                        + "LIMIT " + limit;
+                try (Cursor c = db.rawQuery(sql, new String[]{exactTyc, tycLike, exactTyc})) {
+                    while (c.moveToNext()) {
+                        results.add(readStarRow(c));
+                    }
+                }
+                return results;
+            }
+
+            String hipDigits = extractHipDigitsIfNumericQuery(q);
+            if (!hipDigits.isEmpty()) {
+                int exactHip = parseIntSafe(hipDigits, -1);
+                String hipPrefix = hipDigits + "%";
+                String sql = "SELECT hip_id, proper_name, bayer_flam, constellation, ra_hours, dec_deg, "
+                        + "magnitude, abs_mag, spectral_class, color_index_bv, effective_temp_k, "
+                        + "distance_ly, luminosity_solar, radial_vel_kms, description, tyc_id "
+                        + "FROM stars_astrometrics "
+                        + "WHERE hip_id = ? OR (hip_id > 0 AND CAST(hip_id AS TEXT) LIKE ?) "
+                        + "ORDER BY CASE WHEN hip_id = ? THEN 0 ELSE 1 END, magnitude ASC "
+                        + "LIMIT " + limit;
+                try (Cursor c = db.rawQuery(sql, new String[]{String.valueOf(exactHip), hipPrefix, String.valueOf(exactHip)})) {
+                    while (c.moveToNext()) {
+                        results.add(readStarRow(c));
+                    }
+                }
+                return results;
+            }
+
+            String rawLike = "%" + q.replaceAll("\\s+", "%") + "%";
+            String bayerLike = "%" + normalizeGreekAbbreviationsForSqlLike(q) + "%";
+            String prefixLike = q + "%";
+            String sql = "SELECT hip_id, proper_name, bayer_flam, constellation, ra_hours, dec_deg, "
+                    + "magnitude, abs_mag, spectral_class, color_index_bv, effective_temp_k, "
+                    + "distance_ly, luminosity_solar, radial_vel_kms, description, tyc_id "
+                    + "FROM stars_astrometrics "
+                    + "WHERE proper_name LIKE ? OR bayer_flam LIKE ? OR bayer_flam LIKE ? OR proper_name LIKE ? "
+                    + "ORDER BY CASE WHEN proper_name LIKE ? THEN 0 "
+                    + "WHEN bayer_flam LIKE ? THEN 1 ELSE 2 END, magnitude ASC "
+                    + "LIMIT " + limit;
+            try (Cursor c = db.rawQuery(sql, new String[]{rawLike, bayerLike, rawLike, bayerLike, prefixLike, bayerLike})) {
+                while (c.moveToNext()) {
+                    results.add(readStarRow(c));
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return results;
+    }
+
+    @NonNull
+    private static StarAstrometrics readStarRow(@NonNull Cursor c) {
+        String tycId = c.getColumnCount() > 15 ? c.getString(15) : "";
+        String desc = c.getString(14);
+        if ((desc == null || desc.isEmpty()) && tycId != null && !tycId.isEmpty()) {
+            desc = String.format(
+                    Locale.US,
+                    "Verified Tycho-2 catalog star %s (V=%.2f, B-V=%+.2f, Teff~%dK).",
+                    tycId, c.getDouble(6), c.getDouble(9), c.getInt(10)
+            );
+        }
+        return new StarAstrometrics(
+                c.getInt(0), tycId, c.getString(1), c.getString(2), c.getString(3),
+                c.getDouble(4), c.getDouble(5), c.getDouble(6), c.getDouble(7),
+                c.getString(8), c.getDouble(9), c.getInt(10),
+                c.getDouble(11), c.getDouble(12), c.getDouble(13), desc != null ? desc : ""
+        );
+    }
+
+    @NonNull
+    public static String extractTycPrefixIfTycQuery(@NonNull String raw) {
+        String trimmed = raw.trim().toUpperCase(Locale.ROOT);
+        if (trimmed.startsWith("TYC")) {
+            String rest = trimmed.substring(3).trim();
+            return rest.isEmpty() ? "" : ("TYC " + rest);
+        }
+        if (trimmed.matches("^\\d+-\\d+(-\\d+)?$")) {
+            return "TYC " + trimmed;
+        }
+        return "";
+    }
+
+    @NonNull
+    public static String extractHipDigitsIfNumericQuery(@NonNull String raw) {
+        String lower = raw.trim().toLowerCase(Locale.ROOT);
+        if (lower.startsWith("hip")) {
+            lower = lower.substring(3).trim();
+        }
+        if (lower.isEmpty()) {
+            return "";
+        }
+        for (int i = 0; i < lower.length(); i++) {
+            if (!Character.isDigit(lower.charAt(i))) {
+                return "";
+            }
+        }
+        return lower;
+    }
+
+    @NonNull
+    public static String normalizeGreekAbbreviationsForSqlLike(@NonNull String rawQuery) {
+        String[] tokens = rawQuery.trim().toLowerCase(Locale.ROOT).split("\\s+");
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < tokens.length; i++) {
+            if (i > 0) {
+                sb.append('%');
+            }
+            sb.append(mapGreekWordToSqlToken(tokens[i]));
+        }
+        return sb.toString();
+    }
+
+    @NonNull
+    private static String mapGreekWordToSqlToken(@NonNull String tok) {
+        switch (tok) {
+            case "alpha":
+            case "α":
+                return "alp";
+            case "beta":
+            case "β":
+                return "bet";
+            case "gamma":
+            case "γ":
+                return "gam";
+            case "delta":
+            case "δ":
+                return "del";
+            case "epsilon":
+            case "ε":
+                return "eps";
+            case "zeta":
+            case "ζ":
+                return "zet";
+            case "theta":
+            case "θ":
+                return "the";
+            case "iota":
+            case "ι":
+                return "iot";
+            case "kappa":
+            case "κ":
+                return "kap";
+            case "lambda":
+            case "λ":
+                return "lam";
+            case "omicron":
+            case "ο":
+                return "omi";
+            case "sigma":
+            case "σ":
+                return "sig";
+            case "upsilon":
+            case "υ":
+                return "ups";
+            case "omega":
+            case "ω":
+                return "ome";
+            default:
+                return tok;
+        }
+    }
+
+    private static int parseIntSafe(String s, int def) {
+        try {
+            return Integer.parseInt(s);
+        } catch (Exception e) {
+            return def;
+        }
+    }
+
     @Nullable
     public StarAstrometrics getStarByHip(int hipId) {
         if (hipId <= 0) {
@@ -207,16 +411,34 @@ public final class AstrometricsDatabaseHelper {
             try (Cursor c = db.rawQuery(
                     "SELECT hip_id, proper_name, bayer_flam, constellation, ra_hours, dec_deg, "
                             + "magnitude, abs_mag, spectral_class, color_index_bv, effective_temp_k, "
-                            + "distance_ly, luminosity_solar, radial_vel_kms, description "
+                            + "distance_ly, luminosity_solar, radial_vel_kms, description, tyc_id "
                             + "FROM stars_astrometrics WHERE hip_id = ? LIMIT 1",
                     new String[]{String.valueOf(hipId)})) {
                 if (c.moveToFirst()) {
-                    return new StarAstrometrics(
-                            c.getInt(0), c.getString(1), c.getString(2), c.getString(3),
-                            c.getDouble(4), c.getDouble(5), c.getDouble(6), c.getDouble(7),
-                            c.getString(8), c.getDouble(9), c.getInt(10),
-                            c.getDouble(11), c.getDouble(12), c.getDouble(13), c.getString(14)
-                    );
+                    return readStarRow(c);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    @Nullable
+    public StarAstrometrics getStarByTyc(@NonNull String tycId) {
+        String normalized = extractTycPrefixIfTycQuery(tycId);
+        if (normalized.isEmpty()) {
+            return null;
+        }
+        try {
+            SQLiteDatabase db = getDatabase();
+            try (Cursor c = db.rawQuery(
+                    "SELECT hip_id, proper_name, bayer_flam, constellation, ra_hours, dec_deg, "
+                            + "magnitude, abs_mag, spectral_class, color_index_bv, effective_temp_k, "
+                            + "distance_ly, luminosity_solar, radial_vel_kms, description, tyc_id "
+                            + "FROM stars_astrometrics WHERE tyc_id = ? LIMIT 1",
+                    new String[]{normalized})) {
+                if (c.moveToFirst()) {
+                    return readStarRow(c);
                 }
             }
         } catch (Exception ignored) {

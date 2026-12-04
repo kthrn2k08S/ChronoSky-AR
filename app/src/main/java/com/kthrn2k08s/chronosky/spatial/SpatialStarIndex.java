@@ -2,25 +2,32 @@ package com.kthrn2k08s.chronosky.spatial;
 
 import android.content.res.AssetManager;
 
+import androidx.annotation.NonNull;
+
 import java.io.BufferedInputStream;
-import java.io.DataInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 /**
- * Memory-efficient binary spatial equatorial quadtree for 118,000+ stars down to magnitude 13.7.
- * Loaded from offline asset {@code star_quadtree.bin} using flat primitive arrays so dynamic LoD
- * frustum queries during pinch-to-zoom run with zero per-frame allocations.
+ * Memory-efficient binary spatial equatorial quadtree for 500,000+ verified Hipparcos + Tycho-2 stars.
+ * Supports fast NIO bulk loading from {@code stars_500k_quadtree.bin} (CSQ2) or legacy
+ * {@code star_quadtree.bin} (CSQ1) with zero per-frame allocations during viewport frustum queries.
  */
 public final class SpatialStarIndex {
 
-    private static final String ASSET_NAME = "star_quadtree.bin";
-    private static final int EXPECTED_MAGIC = 0x31515343; // "CSQ1" little-endian
+    public static final String ASSET_NAME_500K = "stars_500k_quadtree.bin";
+    public static final String ASSET_NAME_LEGACY = "star_quadtree.bin";
+    private static final int MAGIC_V1 = 0x31515343; // "CSQ1" little-endian
+    private static final int MAGIC_V2 = 0x32515343; // "CSQ2" little-endian
 
     public static final char[] SPECTRAL_CHARS = {'O', 'B', 'A', 'F', 'G', 'K', 'M'};
+    private static final float[] LEGACY_SPEC_TO_BV = {-0.30f, -0.15f, 0.05f, 0.38f, 0.65f, 1.15f, 1.60f};
 
+    private final int formatVersion;
     private final int numStars;
     private final int numNodes;
 
@@ -28,8 +35,9 @@ public final class SpatialStarIndex {
     private final float[] starRaHours;
     private final float[] starDecDeg;
     private final float[] starMag;
-    private final byte[] starSpectral;
+    private final byte[] starBvOrSpec;
     private final int[] starHipId;
+    private final int[] starTycPacked;
 
     // Flat quadtree node arrays
     private final float[] nodeMinRa;
@@ -45,13 +53,15 @@ public final class SpatialStarIndex {
     private final int[] nodeStarCount;
 
     private SpatialStarIndex(
+            int formatVersion,
             int numStars,
             int numNodes,
             float[] starRaHours,
             float[] starDecDeg,
             float[] starMag,
-            byte[] starSpectral,
+            byte[] starBvOrSpec,
             int[] starHipId,
+            int[] starTycPacked,
             float[] nodeMinRa,
             float[] nodeMaxRa,
             float[] nodeMinDec,
@@ -64,13 +74,15 @@ public final class SpatialStarIndex {
             int[] nodeStarStart,
             int[] nodeStarCount
     ) {
+        this.formatVersion = formatVersion;
         this.numStars = numStars;
         this.numNodes = numNodes;
         this.starRaHours = starRaHours;
         this.starDecDeg = starDecDeg;
         this.starMag = starMag;
-        this.starSpectral = starSpectral;
+        this.starBvOrSpec = starBvOrSpec;
         this.starHipId = starHipId;
+        this.starTycPacked = starTycPacked;
         this.nodeMinRa = nodeMinRa;
         this.nodeMaxRa = nodeMaxRa;
         this.nodeMinDec = nodeMinDec;
@@ -84,23 +96,27 @@ public final class SpatialStarIndex {
         this.nodeStarCount = nodeStarCount;
     }
 
-    public static SpatialStarIndex loadFromAssets(AssetManager assets) throws IOException {
-        try (InputStream raw = new BufferedInputStream(assets.open(ASSET_NAME), 65536)) {
+    public static SpatialStarIndex loadFromAssets(@NonNull AssetManager assets) throws IOException {
+        try (InputStream raw = new BufferedInputStream(assets.open(ASSET_NAME_500K), 131072)) {
             return loadFromStream(raw);
+        } catch (FileNotFoundException fallback) {
+            try (InputStream raw = new BufferedInputStream(assets.open(ASSET_NAME_LEGACY), 65536)) {
+                return loadFromStream(raw);
+            }
         }
     }
 
-    public static SpatialStarIndex loadFromStream(InputStream raw) throws IOException {
+    public static SpatialStarIndex loadFromStream(@NonNull InputStream raw) throws IOException {
         byte[] bytes = readAllBytes(raw);
         ByteBuffer buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
 
         int magic = buf.getInt();
-        if (magic != EXPECTED_MAGIC) {
-            throw new IOException("Invalid star_quadtree.bin magic: 0x" + Integer.toHexString(magic));
+        if (magic != MAGIC_V1 && magic != MAGIC_V2) {
+            throw new IOException("Invalid star quadtree magic: 0x" + Integer.toHexString(magic));
         }
         int version = buf.getInt();
-        if (version != 1) {
-            throw new IOException("Unsupported star_quadtree.bin version: " + version);
+        if (version != 1 && version != 2) {
+            throw new IOException("Unsupported star quadtree version: " + version);
         }
         int numStars = buf.getInt();
         int numNodes = buf.getInt();
@@ -109,21 +125,17 @@ public final class SpatialStarIndex {
         float[] starRaHours = new float[numStars];
         float[] starDecDeg = new float[numStars];
         float[] starMag = new float[numStars];
-        byte[] starSpectral = new byte[numStars];
+        byte[] starBvOrSpec = new byte[numStars];
         int[] starHipId = new int[numStars];
+        int[] starTycPacked = new int[version >= 2 ? numStars : 0];
 
-        for (int i = 0; i < numStars; i++) {
-            starRaHours[i] = buf.getFloat();
-        }
-        for (int i = 0; i < numStars; i++) {
-            starDecDeg[i] = buf.getFloat();
-        }
-        for (int i = 0; i < numStars; i++) {
-            starMag[i] = buf.getFloat();
-        }
-        buf.get(starSpectral, 0, numStars);
-        for (int i = 0; i < numStars; i++) {
-            starHipId[i] = buf.getInt();
+        readFloats(buf, starRaHours, numStars);
+        readFloats(buf, starDecDeg, numStars);
+        readFloats(buf, starMag, numStars);
+        buf.get(starBvOrSpec, 0, numStars);
+        readInts(buf, starHipId, numStars);
+        if (version >= 2) {
+            readInts(buf, starTycPacked, numStars);
         }
 
         float[] nodeMinRa = new float[numNodes];
@@ -153,29 +165,44 @@ public final class SpatialStarIndex {
         }
 
         return new SpatialStarIndex(
-                numStars, numNodes,
-                starRaHours, starDecDeg, starMag, starSpectral, starHipId,
+                version, numStars, numNodes,
+                starRaHours, starDecDeg, starMag, starBvOrSpec, starHipId, starTycPacked,
                 nodeMinRa, nodeMaxRa, nodeMinDec, nodeMaxDec, nodeMinMag,
                 nodeChild0, nodeChild1, nodeChild2, nodeChild3,
                 nodeStarStart, nodeStarCount
         );
     }
 
+    private static void readFloats(ByteBuffer buf, float[] dst, int count) {
+        if (count <= 0) {
+            return;
+        }
+        buf.asFloatBuffer().get(dst, 0, count);
+        buf.position(buf.position() + count * 4);
+    }
+
+    private static void readInts(ByteBuffer buf, int[] dst, int count) {
+        if (count <= 0) {
+            return;
+        }
+        buf.asIntBuffer().get(dst, 0, count);
+        buf.position(buf.position() + count * 4);
+    }
+
     private static byte[] readAllBytes(InputStream is) throws IOException {
-        DataInputStream dis = new DataInputStream(is);
-        java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream(2100000);
-        byte[] tmp = new byte[32768];
+        int est = Math.max(2100000, is.available());
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(est);
+        byte[] tmp = new byte[65536];
         int n;
-        while ((n = dis.read(tmp)) != -1) {
+        while ((n = is.read(tmp)) != -1) {
             baos.write(tmp, 0, n);
         }
         return baos.toByteArray();
     }
 
     /**
-     * Queries the spatial quadtree for stars within {@code radiusDeg} of ({@code centerRaHours},
-     * {@code centerDecDeg}) brighter than or equal to {@code maxMag}, appending up to
-     * {@code maxResults} indices into {@code outIndices}.
+     * Queries the spatial quadtree in magnitude-tiered passes so bright and intermediate stars
+     * across the entire viewport are never truncated by dense Milky Way quadrants before faint stars.
      *
      * @return Number of star indices written to {@code outIndices}
      */
@@ -191,7 +218,19 @@ public final class SpatialStarIndex {
             return 0;
         }
         double centerRaDeg = ((centerRaHours * 15.0) % 360.0 + 360.0) % 360.0;
-        return queryNode(0, centerRaDeg, centerDecDeg, radiusDeg, maxMag, outIndices, 0, maxResults);
+        if (maxMag <= 7.0) {
+            return queryNode(0, centerRaDeg, centerDecDeg, radiusDeg, -99.0, maxMag, outIndices, 0, maxResults);
+        }
+
+        int count = queryNode(0, centerRaDeg, centerDecDeg, radiusDeg, -99.0, 7.0, outIndices, 0, maxResults);
+        if (count < maxResults && maxMag > 7.0) {
+            double midCap = Math.min(9.5, maxMag);
+            count = queryNode(0, centerRaDeg, centerDecDeg, radiusDeg, 7.0, midCap, outIndices, count, maxResults);
+        }
+        if (count < maxResults && maxMag > 9.5) {
+            count = queryNode(0, centerRaDeg, centerDecDeg, radiusDeg, 9.5, maxMag, outIndices, count, maxResults);
+        }
+        return count;
     }
 
     private int queryNode(
@@ -199,6 +238,7 @@ public final class SpatialStarIndex {
             double centerRaDeg,
             double centerDecDeg,
             double radiusDeg,
+            double minExclusiveMag,
             double maxMag,
             int[] outIndices,
             int count,
@@ -218,7 +258,8 @@ public final class SpatialStarIndex {
         if (c0 == -1) {
             int start = nodeStarStart[nodeIdx];
             int end = start + nodeStarCount[nodeIdx];
-            for (int i = start; i < end && count < maxResults; i++) {
+            int i = minExclusiveMag > -90.0 ? findFirstGreaterThanMag(start, end, (float) minExclusiveMag) : start;
+            for (; i < end && count < maxResults; i++) {
                 if (starMag[i] > maxMag) {
                     // Stars in each leaf are sorted brightest-first
                     break;
@@ -228,11 +269,25 @@ public final class SpatialStarIndex {
             return count;
         }
 
-        count = queryNode(c0, centerRaDeg, centerDecDeg, radiusDeg, maxMag, outIndices, count, maxResults);
-        count = queryNode(nodeChild1[nodeIdx], centerRaDeg, centerDecDeg, radiusDeg, maxMag, outIndices, count, maxResults);
-        count = queryNode(nodeChild2[nodeIdx], centerRaDeg, centerDecDeg, radiusDeg, maxMag, outIndices, count, maxResults);
-        count = queryNode(nodeChild3[nodeIdx], centerRaDeg, centerDecDeg, radiusDeg, maxMag, outIndices, count, maxResults);
+        count = queryNode(c0, centerRaDeg, centerDecDeg, radiusDeg, minExclusiveMag, maxMag, outIndices, count, maxResults);
+        count = queryNode(nodeChild1[nodeIdx], centerRaDeg, centerDecDeg, radiusDeg, minExclusiveMag, maxMag, outIndices, count, maxResults);
+        count = queryNode(nodeChild2[nodeIdx], centerRaDeg, centerDecDeg, radiusDeg, minExclusiveMag, maxMag, outIndices, count, maxResults);
+        count = queryNode(nodeChild3[nodeIdx], centerRaDeg, centerDecDeg, radiusDeg, minExclusiveMag, maxMag, outIndices, count, maxResults);
         return count;
+    }
+
+    private int findFirstGreaterThanMag(int start, int end, float minExclusiveMag) {
+        int lo = start;
+        int hi = end;
+        while (lo < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (starMag[mid] <= minExclusiveMag) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        return lo;
     }
 
     private boolean intersectsCone(
@@ -268,6 +323,10 @@ public final class SpatialStarIndex {
         return (raMarginDeg * minCosDec) <= (radiusDeg * 1.15);
     }
 
+    public int getFormatVersion() {
+        return formatVersion;
+    }
+
     public int getNumStars() {
         return numStars;
     }
@@ -284,11 +343,103 @@ public final class SpatialStarIndex {
         return starMag[index];
     }
 
+    public float getStarColorIndexBv(int index) {
+        if (formatVersion >= 2) {
+            return starBvOrSpec[index] / 50.0f;
+        }
+        int code = starBvOrSpec[index] & 0xFF;
+        if (code < LEGACY_SPEC_TO_BV.length) {
+            return LEGACY_SPEC_TO_BV[code];
+        }
+        return 0.4f;
+    }
+
     public byte getStarSpectralCode(int index) {
-        return starSpectral[index];
+        if (formatVersion < 2) {
+            return starBvOrSpec[index];
+        }
+        float bv = getStarColorIndexBv(index);
+        return bvToSpectralCode(bv);
+    }
+
+    public static byte bvToSpectralCode(float bv) {
+        if (bv < -0.25f) return 0; // O
+        if (bv < 0.00f) return 1;  // B
+        if (bv < 0.30f) return 2;  // A
+        if (bv < 0.58f) return 3;  // F
+        if (bv < 0.85f) return 4;  // G
+        if (bv < 1.38f) return 5;  // K
+        return 6;                  // M
+    }
+
+    /**
+     * Converts a genuine catalog (B-V) color index to a physical blackbody ARGB tint
+     * spanning O/B blue-white, A/F crisp white, G solar warm cream, K orange, and M amber-red.
+     */
+    public static int bvToSpectralArgb(float bv) {
+        if (bv <= 0.0f) {
+            float t = Math.max(0f, Math.min(1f, (bv + 0.35f) / 0.35f));
+            return lerpRgb(155, 184, 255, 202, 226, 255, t);
+        }
+        if (bv <= 0.40f) {
+            float t = bv / 0.40f;
+            return lerpRgb(202, 226, 255, 248, 250, 255, t);
+        }
+        if (bv <= 0.75f) {
+            float t = (bv - 0.40f) / 0.35f;
+            return lerpRgb(248, 250, 255, 255, 240, 208, t);
+        }
+        if (bv <= 1.25f) {
+            float t = (bv - 0.75f) / 0.50f;
+            return lerpRgb(255, 240, 208, 255, 204, 136, t);
+        }
+        float t = Math.min(1f, (bv - 1.25f) / 0.55f);
+        return lerpRgb(255, 204, 136, 255, 166, 108, t);
+    }
+
+    private static int lerpRgb(int r0, int g0, int b0, int r1, int g1, int b1, float t) {
+        int r = Math.round(r0 + (r1 - r0) * t);
+        int g = Math.round(g0 + (g1 - g0) * t);
+        int b = Math.round(b0 + (b1 - b0) * t);
+        return (0xFF << 24) | ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF);
     }
 
     public int getStarHipId(int index) {
         return starHipId[index];
+    }
+
+    public static int packTycId(int tyc1, int tyc2, int tyc3) {
+        if (tyc1 <= 0 || tyc2 <= 0) {
+            return 0;
+        }
+        return ((tyc1 & 0x3FFF) << 17) | ((tyc2 & 0x3FFF) << 3) | (tyc3 & 0x7);
+    }
+
+    @NonNull
+    public static String unpackTycId(int packed) {
+        if (packed == 0) {
+            return "";
+        }
+        int tyc1 = (packed >>> 17) & 0x3FFF;
+        int tyc2 = (packed >>> 3) & 0x3FFF;
+        int tyc3 = packed & 0x7;
+        return "TYC " + tyc1 + "-" + tyc2 + "-" + tyc3;
+    }
+
+    @NonNull
+    public String getStarTycString(int index) {
+        if (formatVersion < 2 || index < 0 || index >= starTycPacked.length) {
+            return "";
+        }
+        return unpackTycId(starTycPacked[index]);
+    }
+
+    @NonNull
+    public String getStarCatalogLabel(int index) {
+        int hip = starHipId[index];
+        if (hip > 0) {
+            return "HIP " + hip;
+        }
+        return getStarTycString(index);
     }
 }

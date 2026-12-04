@@ -43,11 +43,13 @@ import com.google.common.util.concurrent.ListenableFuture;
 import com.kthrn2k08s.chronosky.data.AstrometricsDatabaseHelper;
 import com.kthrn2k08s.chronosky.domain.CelestialBody;
 import com.kthrn2k08s.chronosky.domain.CelestialFactory;
+import com.kthrn2k08s.chronosky.domain.Moon;
 import com.kthrn2k08s.chronosky.location.GnssFix;
 import com.kthrn2k08s.chronosky.location.GnssTelemetry;
 import com.kthrn2k08s.chronosky.location.LocationStrategy;
 import com.kthrn2k08s.chronosky.location.NavicPriorityStrategy;
 import com.kthrn2k08s.chronosky.math.AstronomicalConverter;
+import com.kthrn2k08s.chronosky.math.SolarSystemCalculator;
 import com.kthrn2k08s.chronosky.sensor.OrientationFilter;
 import com.kthrn2k08s.chronosky.sensor.SkySegmentationAnalyzer;
 import com.kthrn2k08s.chronosky.spatial.SpatialStarIndex;
@@ -57,8 +59,10 @@ import com.kthrn2k08s.chronosky.ui.SkyOverlayView;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -165,7 +169,7 @@ public class MainActivity extends AppCompatActivity {
         locationStrategy = new NavicPriorityStrategy(this);
         orientationFilter = new OrientationFilter(this);
         skySegmentationAnalyzer = new SkySegmentationAnalyzer((maskBitmap, openSkyFraction) ->
-                skyOverlayView.setSkyOcclusionMask(maskBitmap)
+                skyOverlayView.setSkyOcclusionMask(maskBitmap, openSkyFraction)
         );
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         onlineModeEnabled = prefs.getBoolean(KEY_ONLINE_MODE, false);
@@ -174,9 +178,11 @@ public class MainActivity extends AppCompatActivity {
             restoreUiState(savedInstanceState);
         }
 
+        seedSolarSystemCatalogSynchronously();
         loadLocalCatalogs();
         setupInteractions();
         applyAllUiStates();
+        updateMicroTelemetry();
 
         if (hasRequiredPermissions()) {
             startCameraAndSensors();
@@ -265,24 +271,7 @@ public class MainActivity extends AppCompatActivity {
             updateMicroTelemetry();
         });
 
-        skyOverlayView.setOnCrosshairLockListener(lockedBody -> {
-            currentLockedBody = lockedBody;
-            if (lockedBody == null || !hudVisible) {
-                autoLockCard.setVisibility(View.GONE);
-            } else {
-                autoLockCard.setVisibility(View.VISIBLE);
-                tvAutoLockTitle.setText(lockedBody.getName() + "  [" + lockedBody.getBodyType().name() + "]");
-                String horizonNote = lockedBody.isVisibleAboveHorizon() ? "" : " • Below Horizon";
-                tvAutoLockMeta.setText(String.format(
-                        Locale.US,
-                        "AZ %.1f° • EL %.1f° • MAG %.1f%s",
-                        lockedBody.getAzimuthDeg(),
-                        lockedBody.getElevationDeg(),
-                        lockedBody.getMagnitude(),
-                        horizonNote
-                ));
-            }
-        });
+        skyOverlayView.setOnCrosshairLockListener(this::updateAutoLockCard);
 
         autoLockCard.setOnClickListener(v -> {
             if (currentLockedBody != null) {
@@ -294,13 +283,25 @@ public class MainActivity extends AppCompatActivity {
         tabVisibleOnly.setOnClickListener(v -> selectMode(true));
         tabAllSkyXray.setOnClickListener(v -> selectMode(false));
 
-        // Quick Search Modal
+        // Unified "Search Everything" Modal
         btnQuickSearch.setOnClickListener(v -> {
             QuickSearchBottomSheet searchSheet = new QuickSearchBottomSheet();
             searchSheet.setCatalog(catalog);
+            searchSheet.setObserverContext(
+                    getEffectiveLatitudeDeg(),
+                    getEffectiveLongitudeDeg(),
+                    getEffectiveAltitudeMeters(),
+                    System.currentTimeMillis() + timeOffsetMillis
+            );
             searchSheet.setOnTargetSelectedListener(selected -> {
+                selected.updateHorizontalCoordinates(
+                        getEffectiveLatitudeDeg(),
+                        getEffectiveLongitudeDeg(),
+                        getEffectiveAltitudeMeters(),
+                        System.currentTimeMillis() + timeOffsetMillis
+                );
                 skyOverlayView.setGuidedTarget(selected);
-                openCelestialDetailSheet(selected);
+                updateAutoLockCard(selected);
             });
             searchSheet.show(getSupportFragmentManager(), "quick_search");
         });
@@ -355,6 +356,38 @@ public class MainActivity extends AppCompatActivity {
         chipSatellites.setOnClickListener(filterListener);
     }
 
+    private void updateAutoLockCard(@androidx.annotation.Nullable CelestialBody lockedBody) {
+        currentLockedBody = lockedBody;
+        if (lockedBody == null || !hudVisible) {
+            autoLockCard.setVisibility(View.GONE);
+            return;
+        }
+        autoLockCard.setVisibility(View.VISIBLE);
+        tvAutoLockTitle.setText(lockedBody.getName() + "  [" + QuickSearchBottomSheet.formatCategoryBadge(lockedBody) + "]");
+        String horizonNote = lockedBody.isVisibleAboveHorizon() ? "" : " • Below Horizon";
+        if (lockedBody instanceof Moon) {
+            Moon moon = (Moon) lockedBody;
+            tvAutoLockMeta.setText(String.format(
+                    Locale.US,
+                    "AZ %.1f° • EL %.1f° • %s (%.0f%%)%s",
+                    moon.getAzimuthDeg(),
+                    moon.getElevationDeg(),
+                    moon.getPhaseName(),
+                    moon.getIlluminationPercent(),
+                    horizonNote
+            ));
+        } else {
+            tvAutoLockMeta.setText(String.format(
+                    Locale.US,
+                    "AZ %.1f° • EL %.1f° • MAG %.1f%s",
+                    lockedBody.getAzimuthDeg(),
+                    lockedBody.getElevationDeg(),
+                    lockedBody.getMagnitude(),
+                    horizonNote
+            ));
+        }
+    }
+
     private void selectMode(boolean visibleOnly) {
         if (this.visibleOnlyMode == visibleOnly) {
             return;
@@ -388,7 +421,8 @@ public class MainActivity extends AppCompatActivity {
 
     private void applySkyDomeState() {
         skyOverlayView.setSkyDomeEnabled(skyDomeEnabled);
-        cameraPreviewView.setVisibility(skyDomeEnabled ? View.GONE : View.VISIBLE);
+        cameraPreviewView.setVisibility(View.VISIBLE);
+        cameraPreviewView.setAlpha(skyDomeEnabled ? 0f : 1f);
         if (skySegmentationAnalyzer != null) {
             skySegmentationAnalyzer.setEnabled(visibleOnlyMode && !skyDomeEnabled);
         }
@@ -508,17 +542,48 @@ public class MainActivity extends AppCompatActivity {
         outState.putString(STATE_GUIDED_ID, guided != null ? guided.getId() : null);
     }
 
+    private double getEffectiveLatitudeDeg() {
+        return latestFix != null
+                ? latestFix.getLatitudeDeg()
+                : SolarSystemCalculator.DEFAULT_FALLBACK_LAT_DEG;
+    }
+
+    private double getEffectiveLongitudeDeg() {
+        return latestFix != null
+                ? latestFix.getLongitudeDeg()
+                : SolarSystemCalculator.DEFAULT_FALLBACK_LON_DEG;
+    }
+
+    private double getEffectiveAltitudeMeters() {
+        return latestFix != null ? latestFix.getAltitudeMeters() : 0.0;
+    }
+
+    private void seedSolarSystemCatalogSynchronously() {
+        long targetUtc = System.currentTimeMillis() + timeOffsetMillis;
+        List<CelestialBody> instantSolar = SolarSystemCalculator.createAllSolarSystemBodies(
+                getEffectiveLatitudeDeg(),
+                getEffectiveLongitudeDeg(),
+                getEffectiveAltitudeMeters(),
+                targetUtc
+        );
+        catalog = new ArrayList<>(instantSolar);
+        skyOverlayView.setCelestialBodies(instantSolar);
+        syncSkyObserverContext();
+    }
+
     private void openCelestialDetailSheet(@NonNull CelestialBody body) {
         boolean isGuided = skyOverlayView.getGuidedTarget() == body;
-        double lat = latestFix != null ? latestFix.getLatitudeDeg() : 0.0;
-        double lon = latestFix != null ? latestFix.getLongitudeDeg() : 0.0;
         CelestialDetailBottomSheet sheet = CelestialDetailBottomSheet.newInstance(
-                body, isGuided, onlineModeEnabled, lat, lon
+                body, isGuided, onlineModeEnabled, getEffectiveLatitudeDeg(), getEffectiveLongitudeDeg()
         );
         sheet.setOnOnlineModeSyncListener(this::setOnlineModeEnabled);
         sheet.setOnGuideTargetListener((bodyId, enableGuidance) -> {
             if (!enableGuidance) {
                 skyOverlayView.setGuidedTarget(null);
+                return;
+            }
+            if (currentLockedBody != null && currentLockedBody.getId().equals(bodyId)) {
+                skyOverlayView.setGuidedTarget(currentLockedBody);
                 return;
             }
             for (CelestialBody candidate : catalog) {
@@ -534,25 +599,13 @@ public class MainActivity extends AppCompatActivity {
     private void loadLocalCatalogs() {
         final android.content.Context appCtx = getApplicationContext();
 
-        // Background Task 1: Fast-path SQLite verification / async extraction
-        AstrometricsDatabaseHelper.getInstance(appCtx).warmupAsync(backgroundExecutor, null);
-
-        // Background Task 2: Instant Tier-1 stream (Constellations, Solar System, Satellites & Landmark Stars)
+        // Background Stage 1a (<40ms): Instant Solar System (Sun, Moon, 7 Planets), Satellites & bright landmark stars
         backgroundExecutor.execute(() -> {
             try {
-                List<CelestialBody> tier1 = CelestialFactory.loadTier1LandmarkCatalog(appCtx);
+                List<CelestialBody> instantTier = CelestialFactory.loadInstantLaunchCatalog(appCtx);
+                precomputeCoordinates(instantTier);
                 runOnUiThread(() -> {
-                    catalog = new ArrayList<>(tier1);
-                    skyOverlayView.setCelestialBodies(catalog);
-                    if (pendingGuidedTargetId != null) {
-                        for (CelestialBody b : catalog) {
-                            if (b.getId().equals(pendingGuidedTargetId)) {
-                                skyOverlayView.setGuidedTarget(b);
-                                pendingGuidedTargetId = null;
-                                break;
-                            }
-                        }
-                    }
+                    mergeTierIntoCatalogAndOverlay(instantTier);
                     propagateCatalog();
                 });
             } catch (Exception e) {
@@ -560,33 +613,82 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        // Background Task 3: Async Spatial Quadtree + Tier-2 deep stars and purified DSOs
+        // Background Stage 1b (<180ms): Parallel 88-constellation .fab + HIP anchor loading
         backgroundExecutor.execute(() -> {
+            try {
+                List<CelestialBody> constellationTier = CelestialFactory.loadConstellationsAndAnchors(appCtx);
+                precomputeCoordinates(constellationTier);
+                runOnUiThread(() -> {
+                    mergeTierIntoCatalogAndOverlay(constellationTier);
+                    syncSkyObserverContext();
+                });
+            } catch (Exception ignored) {
+            }
+        });
+
+        // Background Stage 2: SQLite DB warmup (118,217 stars), binary SpatialStarIndex quadtree & 215 DSOs
+        backgroundExecutor.execute(() -> {
+            AstrometricsDatabaseHelper.getInstance(appCtx).warmupAsync(backgroundExecutor, null);
             try {
                 SpatialStarIndex starIndex = SpatialStarIndex.loadFromAssets(appCtx.getAssets());
                 runOnUiThread(() -> skyOverlayView.setSpatialStarIndex(starIndex));
 
                 List<CelestialBody> tier2 = CelestialFactory.loadTier2DeepCatalog(appCtx);
+                precomputeCoordinates(tier2);
                 runOnUiThread(() -> {
-                    List<CelestialBody> merged = new ArrayList<>(catalog.size() + tier2.size());
-                    merged.addAll(catalog);
-                    merged.addAll(tier2);
-                    catalog = merged;
-                    skyOverlayView.appendCatalogBodies(tier2);
-                    if (pendingGuidedTargetId != null) {
-                        for (CelestialBody b : catalog) {
-                            if (b.getId().equals(pendingGuidedTargetId)) {
-                                skyOverlayView.setGuidedTarget(b);
-                                break;
-                            }
-                        }
-                        pendingGuidedTargetId = null;
-                    }
-                    propagateCatalog();
+                    mergeTierIntoCatalogAndOverlay(tier2);
+                    syncSkyObserverContext();
                 });
             } catch (Exception ignored) {
             }
         });
+    }
+
+    private void mergeTierIntoCatalogAndOverlay(@NonNull List<CelestialBody> tier) {
+        Set<String> seenIds = new HashSet<>(catalog.size() + tier.size());
+        List<CelestialBody> merged = new ArrayList<>(catalog.size() + tier.size());
+        for (int i = 0; i < catalog.size(); i++) {
+            CelestialBody existing = catalog.get(i);
+            seenIds.add(existing.getId());
+            merged.add(existing);
+        }
+        List<CelestialBody> novelBodies = new ArrayList<>(tier.size());
+        for (int i = 0; i < tier.size(); i++) {
+            CelestialBody candidate = tier.get(i);
+            if (seenIds.add(candidate.getId())) {
+                merged.add(candidate);
+                novelBodies.add(candidate);
+            }
+        }
+        catalog = merged;
+        if (!novelBodies.isEmpty()) {
+            skyOverlayView.appendCatalogBodies(novelBodies);
+        }
+        applyPendingGuidedTarget();
+    }
+
+    private void precomputeCoordinates(@NonNull List<CelestialBody> bodies) {
+        long targetUtc = System.currentTimeMillis() + timeOffsetMillis;
+        double lat = getEffectiveLatitudeDeg();
+        double lon = getEffectiveLongitudeDeg();
+        double alt = getEffectiveAltitudeMeters();
+        for (int i = 0; i < bodies.size(); i++) {
+            bodies.get(i).updateHorizontalCoordinates(lat, lon, alt, targetUtc);
+        }
+    }
+
+    private void applyPendingGuidedTarget() {
+        if (pendingGuidedTargetId == null) {
+            return;
+        }
+        for (int i = 0; i < catalog.size(); i++) {
+            CelestialBody b = catalog.get(i);
+            if (b.getId().equals(pendingGuidedTargetId)) {
+                skyOverlayView.setGuidedTarget(b);
+                pendingGuidedTargetId = null;
+                break;
+            }
+        }
     }
 
     private boolean hasRequiredPermissions() {
@@ -823,31 +925,43 @@ public class MainActivity extends AppCompatActivity {
         }
 
         new MaterialAlertDialogBuilder(this)
-                .setTitle("Live GNSS, NavIC & Optics Telemetry")
+                .setTitle("ChronoSky AR v3.0.0 • GNSS & Optics")
                 .setMessage(msg.toString())
                 .setPositiveButton("Close", null)
                 .show();
     }
 
     private void propagateCatalog() {
-        if (latestFix == null || catalog.isEmpty()) {
+        if (catalog.isEmpty()) {
             return;
         }
-        long targetUtc = System.currentTimeMillis() + timeOffsetMillis;
-        for (CelestialBody body : catalog) {
-            body.updateHorizontalCoordinates(
-                    latestFix.getLatitudeDeg(),
-                    latestFix.getLongitudeDeg(),
-                    latestFix.getAltitudeMeters(),
+        precomputeCoordinates(catalog);
+        CelestialBody guided = skyOverlayView.getGuidedTarget();
+        if (guided != null) {
+            long targetUtc = System.currentTimeMillis() + timeOffsetMillis;
+            guided.updateHorizontalCoordinates(
+                    getEffectiveLatitudeDeg(),
+                    getEffectiveLongitudeDeg(),
+                    getEffectiveAltitudeMeters(),
                     targetUtc
             );
+            if (currentLockedBody == guided) {
+                updateAutoLockCard(guided);
+            }
         }
-        skyOverlayView.setObserverContext(
-                latestFix.getLatitudeDeg(),
-                latestFix.getLongitudeDeg(),
-                latestFix.getAltitudeMeters(),
-                targetUtc
-        );
+        syncSkyObserverContext();
+    }
+
+    private void syncSkyObserverContext() {
+        long targetUtc = System.currentTimeMillis() + timeOffsetMillis;
+        double lat = getEffectiveLatitudeDeg();
+        double lon = getEffectiveLongitudeDeg();
+        double alt = getEffectiveAltitudeMeters();
+        if (latestFix != null) {
+            skyOverlayView.setObserverContext(lat, lon, alt, targetUtc);
+        } else {
+            skyOverlayView.setProvisionalObserverContext(lat, lon, alt, targetUtc);
+        }
         skyOverlayView.invalidate();
     }
 

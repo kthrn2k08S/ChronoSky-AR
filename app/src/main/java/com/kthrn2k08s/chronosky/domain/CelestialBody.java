@@ -17,7 +17,7 @@ public abstract class CelestialBody {
 
     private final String id;
     private final String name;
-    private final double magnitude;
+    private double magnitude;
     private final String description;
 
     // Live computed horizontal coordinates relative to the observer
@@ -55,6 +55,10 @@ public abstract class CelestialBody {
 
     public double getMagnitude() {
         return magnitude;
+    }
+
+    protected void setMagnitude(double magnitude) {
+        this.magnitude = magnitude;
     }
 
     public String getDescription() {
