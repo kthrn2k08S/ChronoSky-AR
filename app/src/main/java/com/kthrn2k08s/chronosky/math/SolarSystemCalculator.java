@@ -472,12 +472,22 @@ public final class SolarSystemCalculator {
                 return -7.19 + distTerm + 0.002 * iDeg;
             case "planet_neptune":
                 return -6.87 + distTerm + 0.001 * iDeg;
+            case "planet_ceres":
+                return 3.34 + distTerm + 0.029 * iDeg;
             case "planet_pluto":
                 return -1.00 + distTerm + 0.041 * iDeg;
+            case "planet_haumea":
+                return 0.14 + distTerm + 0.025 * iDeg;
+            case "planet_makemake":
+                return -0.25 + distTerm + 0.025 * iDeg;
+            case "planet_eris":
+                return -1.26 + distTerm + 0.025 * iDeg;
             default:
                 return fallbackMag;
         }
     }
+
+    public static final int SOLAR_SYSTEM_BODY_COUNT = 14;
 
     /**
      * Default observer coordinates used only while waiting for the first GNSS / NavIC fix.
@@ -486,8 +496,9 @@ public final class SolarSystemCalculator {
     public static final double DEFAULT_FALLBACK_LON_DEG = 80.05;
 
     /**
-     * Builds all 10 Solar System bodies (Sun, Moon, 7 major planets + Pluto) purely in memory
-     * and computes their live topocentric Azimuth/Elevation for the supplied observer and UTC epoch.
+     * Builds all 14 observable Solar System bodies (Sun, Moon, Mercury..Neptune + 5 IAU dwarf planets:
+     * Ceres, Pluto, Haumea, Makemake, Eris) purely in memory and computes their live
+     * topocentric Azimuth/Elevation for the supplied observer and UTC epoch.
      */
     public static java.util.List<com.kthrn2k08s.chronosky.domain.CelestialBody> createAllSolarSystemBodies(
             double observerLatDeg,
@@ -495,7 +506,7 @@ public final class SolarSystemCalculator {
             double observerAltMeters,
             long utcMillis
     ) {
-        java.util.List<com.kthrn2k08s.chronosky.domain.CelestialBody> bodies = new java.util.ArrayList<>(10);
+        java.util.List<com.kthrn2k08s.chronosky.domain.CelestialBody> bodies = new java.util.ArrayList<>(SOLAR_SYSTEM_BODY_COUNT);
         bodies.add(new com.kthrn2k08s.chronosky.domain.Sun());
         bodies.add(new com.kthrn2k08s.chronosky.domain.Moon());
         bodies.add(new com.kthrn2k08s.chronosky.domain.Planet(
@@ -541,10 +552,34 @@ public final class SolarSystemCalculator {
                 "The outermost major ice giant, swept by supersonic methane winds and orbited by retrograde moon Triton."
         ));
         bodies.add(new com.kthrn2k08s.chronosky.domain.Planet(
+                "planet_ceres", "Ceres", 7.6, "#A8A39D",
+                939, 1683.26, 0, -105,
+                2.769289, 0.076875, 10.59128, 80.30119, 73.80897, 8.0964, 0.2138708440,
+                "The largest body and sole dwarf planet in the main Asteroid Belt, containing roughly a third of the belt's total mass."
+        ));
+        bodies.add(new com.kthrn2k08s.chronosky.domain.Planet(
                 "planet_pluto", "Pluto", 14.2, "#C9B39B",
                 2376, 90560.00, 5, -229,
                 39.481687, 0.248808, 17.14175, 110.30347, 113.7633, 14.8620, 0.0039691000,
                 "A nitrogen-ice-covered Kuiper Belt dwarf planet with a heart-shaped Tombaugh Regio plain and binary-like companion Charon."
+        ));
+        bodies.add(new com.kthrn2k08s.chronosky.domain.Planet(
+                "planet_haumea", "Haumea", 17.3, "#E6ECF5",
+                1560, 104051.19, 2, -241,
+                43.294469, 0.191827, 28.21085, 122.10271, 238.55542, 192.1560, 0.0034598350,
+                "A rapidly rotating triaxial Kuiper Belt dwarf planet with bright crystalline water-ice crust, two moons, and a thin ring."
+        ));
+        bodies.add(new com.kthrn2k08s.chronosky.domain.Planet(
+                "planet_makemake", "Makemake", 17.0, "#C88A6B",
+                1430, 112250.64, 1, -239,
+                45.540054, 0.158547, 28.98053, 79.64391, 295.03604, 141.3752, 0.0032071090,
+                "A bright tholin-tinted Kuiper Belt dwarf planet rich in methane and ethane ices beyond Neptune."
+        ));
+        bodies.add(new com.kthrn2k08s.chronosky.domain.Planet(
+                "planet_eris", "Eris", 18.7, "#DCE3EC",
+                2326, 203486.90, 1, -243,
+                67.705717, 0.439806, 44.17117, 35.89262, 151.66388, 193.0201, 0.0017691560,
+                "The most massive known Kuiper Belt / scattered-disc dwarf planet, orbited by moon Dysnomia in a highly inclined orbit."
         ));
         for (com.kthrn2k08s.chronosky.domain.CelestialBody body : bodies) {
             body.updateHorizontalCoordinates(observerLatDeg, observerLonDeg, observerAltMeters, utcMillis);

@@ -1,11 +1,14 @@
 package com.kthrn2k08s.chronosky.domain;
 
 import android.content.res.AssetManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -93,6 +96,46 @@ public final class ConstellationArtResolver {
             }
         }
         return null;
+    }
+
+    /**
+     * Decodes a constellation PNG at its exact native asset pixel resolution ({@code inScaled = false},
+     * {@code inSampleSize = 1}) so {@code bitmap.getWidth()} and {@code bitmap.getHeight()} match the
+     * exact coordinate grid in {@code constellationsart.fab} / {@code textures.json}.
+     */
+    @Nullable
+    public static Bitmap decodeConstellationBitmap(
+            @NonNull AssetManager assets,
+            @NonNull String assetPath
+    ) throws IOException {
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inScaled = false;
+        opts.inSampleSize = 1;
+        opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        opts.inMutable = true;
+        try (InputStream is = assets.open(assetPath)) {
+            return BitmapFactory.decodeStream(is, null, opts);
+        }
+    }
+
+    /**
+     * Computes exact texture coordinate scale mapping declared anchor coordinates onto the
+     * unscaled decoded bitmap pixel grid (handling 2x-upscaled 1024px textures whose .fab
+     * anchors are defined on a 512px grid such as Andromeda).
+     */
+    public static float computeAnchorTextureScale(
+            int bitmapSizePx,
+            float maxAnchorCoordPx,
+            int declaredSizePx
+    ) {
+        if (bitmapSizePx <= 0) {
+            return 1.0f;
+        }
+        if (bitmapSizePx >= 1024 && maxAnchorCoordPx > 0f && maxAnchorCoordPx <= 512f) {
+            return bitmapSizePx / 512.0f;
+        }
+        int base = declaredSizePx > 0 ? declaredSizePx : bitmapSizePx;
+        return (float) bitmapSizePx / base;
     }
 
     /**

@@ -1,5 +1,7 @@
 package com.kthrn2k08s.chronosky.ui;
 
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -19,6 +21,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialogFragment;
 import com.google.android.material.textfield.TextInputEditText;
 import com.kthrn2k08s.chronosky.R;
 import com.kthrn2k08s.chronosky.data.AstrometricsDatabaseHelper;
+import com.kthrn2k08s.chronosky.domain.CanonicalIauRegistry;
 import com.kthrn2k08s.chronosky.domain.CelestialBody;
 import com.kthrn2k08s.chronosky.domain.Constellation;
 import com.kthrn2k08s.chronosky.domain.Dso;
@@ -175,7 +178,7 @@ public class QuickSearchBottomSheet extends BottomSheetDialogFragment {
             return String.format(Locale.US, "MOON • %s %.0f%%", m.getPhaseName(), m.getIlluminationPercent());
         }
         if (body instanceof Planet) {
-            return "PLANET";
+            return isDwarfPlanetId(body.getId()) ? "DWARF PLANET" : "PLANET";
         }
         if (body instanceof Constellation) {
             Constellation c = (Constellation) body;
@@ -279,9 +282,9 @@ public class QuickSearchBottomSheet extends BottomSheetDialogFragment {
             }
         }
 
-        // Guarantee all 10 Solar System bodies (Sun, Moon, Mercury..Pluto) are always searchable
-        // in memory even before SQLite or background Tier-1/Tier-2 asset loading finishes.
-        if (seenSolarIds.size() < 10) {
+        // Guarantee all 15 Solar System bodies (Sun, Moon, 8 planets + 5 dwarf planets:
+        // Ceres, Pluto, Haumea, Makemake, Eris) are always searchable in memory.
+        if (seenSolarIds.size() < SolarSystemCalculator.SOLAR_SYSTEM_BODY_COUNT) {
             List<CelestialBody> fallbackSolar = SolarSystemCalculator.createAllSolarSystemBodies(
                     latDeg, lonDeg, altMeters, utcMillis
             );
@@ -329,11 +332,17 @@ public class QuickSearchBottomSheet extends BottomSheetDialogFragment {
         final long utc = targetUtcMillis;
 
         searchExecutor.execute(() -> {
-            List<AstrometricsDatabaseHelper.StarAstrometrics> rows =
-                    AstrometricsDatabaseHelper.getInstance(appCtx).searchStars(q, 45);
+            AstrometricsDatabaseHelper dbHelper = AstrometricsDatabaseHelper.getInstance(appCtx);
+            List<AstrometricsDatabaseHelper.StarAstrometrics> rows = dbHelper.searchStars(q, 45);
             if (gen != searchGeneration.get()) {
                 return;
             }
+            List<CelestialBody> dbConstellations = constellationMatches.isEmpty()
+                    ? queryConstellationsFallback(dbHelper, q, lat, lon, alt, utc)
+                    : constellationMatches;
+            List<CelestialBody> dbDsos = dsoMatches.isEmpty()
+                    ? queryDsosFallback(dbHelper, q, lat, lon, alt, utc)
+                    : dsoMatches;
             List<CelestialBody> combinedStars = new ArrayList<>(memStarMatches);
             Set<String> seenTycIds = new HashSet<>();
             for (int i = 0; i < rows.size(); i++) {
@@ -375,7 +384,7 @@ public class QuickSearchBottomSheet extends BottomSheetDialogFragment {
                 combinedStars.add(star);
             }
             List<CelestialBody> fullMerged = mergeBuckets(
-                    solarMatches, constellationMatches, dsoMatches, satMatches, combinedStars
+                    solarMatches, dbConstellations, dbDsos, satMatches, combinedStars
             );
             debounceHandler.post(() -> {
                 if (gen == searchGeneration.get() && isAdded()) {
@@ -437,6 +446,78 @@ public class QuickSearchBottomSheet extends BottomSheetDialogFragment {
         }
     }
 
+    private static boolean isDwarfPlanetId(@Nullable String id) {
+        return "planet_ceres".equals(id)
+                || "planet_pluto".equals(id)
+                || "planet_haumea".equals(id)
+                || "planet_makemake".equals(id)
+                || "planet_eris".equals(id);
+    }
+
+    @NonNull
+    private static List<CelestialBody> queryConstellationsFallback(
+            @NonNull AstrometricsDatabaseHelper dbHelper,
+            @NonNull String rawQuery,
+            double lat, double lon, double alt, long utc
+    ) {
+        List<CelestialBody> matches = new ArrayList<>();
+        String qLike = "%" + rawQuery.trim() + "%";
+        String canonicalIau = CanonicalIauRegistry.toCanonicalIau(rawQuery);
+        try {
+            SQLiteDatabase db = dbHelper.getDatabase();
+            try (Cursor c = db.rawQuery(
+                    "SELECT iau, name, english_name, ra_hours, dec_deg, magnitude, mythology "
+                            + "FROM constellations_meta "
+                            + "WHERE iau = ? OR iau LIKE ? OR name LIKE ? OR english_name LIKE ? "
+                            + "ORDER BY name ASC LIMIT 20",
+                    new String[]{canonicalIau, qLike, qLike, qLike})) {
+                while (c.moveToNext()) {
+                    String iau = c.getString(0);
+                    Constellation con = new Constellation(
+                            "const_" + iau.toLowerCase(Locale.ROOT),
+                            c.getString(1), iau, c.getString(2),
+                            c.getDouble(3), c.getDouble(4), c.getDouble(5), c.getString(6),
+                            Collections.emptyList(), Collections.emptyList(), null
+                    );
+                    con.updateHorizontalCoordinates(lat, lon, alt, utc);
+                    matches.add(con);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return matches;
+    }
+
+    @NonNull
+    private static List<CelestialBody> queryDsosFallback(
+            @NonNull AstrometricsDatabaseHelper dbHelper,
+            @NonNull String rawQuery,
+            double lat, double lon, double alt, long utc
+    ) {
+        List<CelestialBody> matches = new ArrayList<>();
+        String qLike = "%" + rawQuery.trim() + "%";
+        try {
+            SQLiteDatabase db = dbHelper.getDatabase();
+            try (Cursor c = db.rawQuery(
+                    "SELECT id, name, designation, dso_type, ra_hours, dec_deg, magnitude, size_arcmin, description "
+                            + "FROM dsos_meta "
+                            + "WHERE name LIKE ? OR designation LIKE ? OR dso_type LIKE ? "
+                            + "ORDER BY magnitude ASC LIMIT 25",
+                    new String[]{qLike, qLike, qLike})) {
+                while (c.moveToNext()) {
+                    Dso dso = new Dso(
+                            c.getString(0), c.getString(1), c.getString(2), c.getString(3),
+                            c.getDouble(4), c.getDouble(5), c.getDouble(6), c.getDouble(7), c.getString(8)
+                    );
+                    dso.updateHorizontalCoordinates(lat, lon, alt, utc);
+                    matches.add(dso);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return matches;
+    }
+
     private static boolean matchesInMemoryBody(
             @NonNull CelestialBody body,
             @NonNull String qLower,
@@ -449,12 +530,19 @@ public class QuickSearchBottomSheet extends BottomSheetDialogFragment {
         if (body instanceof Moon && ("phase".contains(qLower) || ((Moon) body).getPhaseName().toLowerCase(Locale.ROOT).contains(qLower))) {
             return true;
         }
-        if (body instanceof Planet && ("solar".contains(qLower) || "planets".contains(qLower))) {
-            return true;
+        if (body instanceof Planet) {
+            if ("solar".contains(qLower) || "planets".contains(qLower)) {
+                return true;
+            }
+            if (isDwarfPlanetId(body.getId()) && ("dwarf".contains(qLower) || "dwarf planets".contains(qLower))) {
+                return true;
+            }
         }
         if (body instanceof Constellation) {
             Constellation c = (Constellation) body;
+            String qIau = CanonicalIauRegistry.toCanonicalIau(qLower);
             return c.getAbbreviation().toLowerCase(Locale.ROOT).contains(qLower)
+                    || (!qIau.isEmpty() && c.getAbbreviation().equalsIgnoreCase(qIau))
                     || c.getEnglishName().toLowerCase(Locale.ROOT).contains(qLower)
                     || "constellations".contains(qLower);
         }

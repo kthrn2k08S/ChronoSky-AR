@@ -32,6 +32,7 @@ import androidx.annotation.Nullable;
 import com.kthrn2k08s.chronosky.domain.CelestialBody;
 import com.kthrn2k08s.chronosky.domain.Constellation;
 import com.kthrn2k08s.chronosky.domain.ConstellationArt;
+import com.kthrn2k08s.chronosky.domain.ConstellationArtResolver;
 import com.kthrn2k08s.chronosky.domain.Dso;
 import com.kthrn2k08s.chronosky.domain.Moon;
 import com.kthrn2k08s.chronosky.domain.Planet;
@@ -1545,8 +1546,10 @@ public class SkyOverlayView extends View {
             return null;
         }
 
-        float sx = (float) bmp.getWidth() / Math.max(1, art.getImageWidth());
-        float sy = (float) bmp.getHeight() / Math.max(1, art.getImageHeight());
+        float maxAnchorX = Math.max(a1.getImageX(), Math.max(a2.getImageX(), a3.getImageX()));
+        float maxAnchorY = Math.max(a1.getImageY(), Math.max(a2.getImageY(), a3.getImageY()));
+        float sx = ConstellationArtResolver.computeAnchorTextureScale(bmp.getWidth(), maxAnchorX, art.getImageWidth());
+        float sy = ConstellationArtResolver.computeAnchorTextureScale(bmp.getHeight(), maxAnchorY, art.getImageHeight());
 
         anchorSrc[0] = a1.getImageX() * sx;
         anchorSrc[1] = a1.getImageY() * sy;
@@ -1562,27 +1565,10 @@ public class SkyOverlayView extends View {
         anchorDst[4] = scratchXy3[0];
         anchorDst[5] = scratchXy3[1];
 
-        float anchorSpan12 = (float) Math.hypot(scratchXy2[0] - scratchXy[0], scratchXy2[1] - scratchXy[1]);
-        float anchorSpan23 = (float) Math.hypot(scratchXy3[0] - scratchXy2[0], scratchXy3[1] - scratchXy2[1]);
-        float anchorSpan31 = (float) Math.hypot(scratchXy[0] - scratchXy3[0], scratchXy[1] - scratchXy3[1]);
-        float anchorSpanPx = Math.max(anchorSpan12, Math.max(anchorSpan23, anchorSpan31));
-
         artMatrix.reset();
         if (artMatrix.setPolyToPoly(anchorSrc, 0, anchorDst, 0, 3)) {
             scratchSrcRect.set(0f, 0f, bmp.getWidth(), bmp.getHeight());
             artMatrix.mapRect(scratchDstRect, scratchSrcRect);
-
-            float dstSpanPx = Math.max(scratchDstRect.width(), scratchDstRect.height());
-            float maxAllowedSpanPx = computeMaxAllowedArtworkSpanPx(
-                    asterismSpanPx, anchorSpanPx, width, height, verticalFovDeg
-            );
-            if (dstSpanPx > maxAllowedSpanPx && dstSpanPx > 1f) {
-                float clampScale = maxAllowedSpanPx / dstSpanPx;
-                float pivotX = (scratchXy[0] + scratchXy2[0] + scratchXy3[0]) / 3f;
-                float pivotY = (scratchXy[1] + scratchXy2[1] + scratchXy3[1]) / 3f;
-                artMatrix.postScale(clampScale, clampScale, pivotX, pivotY);
-                artMatrix.mapRect(scratchDstRect, scratchSrcRect);
-            }
 
             Paint paint = skyDomeEnabled ? artScreenPaint : artCameraPaint;
             int maxAlpha = skyDomeEnabled ? 190 : 170;
@@ -1604,17 +1590,7 @@ public class SkyOverlayView extends View {
         Context appContext = getContext().getApplicationContext();
         artDecodeExecutor.execute(() -> {
             try {
-                BitmapFactory.Options opts = new BitmapFactory.Options();
-                opts.inSampleSize = calculateInSampleSize(
-                        art.getImageWidth(), art.getImageHeight(), MAX_ART_DIMENSION_PX, MAX_ART_DIMENSION_PX
-                );
-                opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
-                opts.inMutable = true;
-
-                Bitmap decoded;
-                try (InputStream is = appContext.getAssets().open(assetPath)) {
-                    decoded = BitmapFactory.decodeStream(is, null, opts);
-                }
+                Bitmap decoded = ConstellationArtResolver.decodeConstellationBitmap(appContext.getAssets(), assetPath);
                 if (decoded != null) {
                     applyBlackBackgroundLuminanceAlpha(decoded);
                     artBitmapCache.put(assetPath, decoded);
@@ -1967,38 +1943,43 @@ public class SkyOverlayView extends View {
         int planetColor = redLightMode ? Color.rgb(239, 68, 68) : Color.parseColor(planet.getColorHex());
         String id = planet.getId();
         boolean isVenus = "planet_venus".equals(id);
-        int glowAlpha = isVenus ? 155 : 105;
+        int baseGlowAlpha = isVenus ? 155 : 105;
+        float horizonAlphaFactor = aboveHorizon ? 1.0f : (155f / 255f);
+        int coreAlpha = aboveHorizon ? 255 : 155;
+        int glowAlpha = Math.round(baseGlowAlpha * horizonAlphaFactor);
         float glowRadius = isVenus ? radius * 2.7f : radius * 2.2f;
 
         planetGlowPaint.setColor(Color.argb(glowAlpha, Color.red(planetColor), Color.green(planetColor), Color.blue(planetColor)));
         planetCorePaint.setColor(planetColor);
+        planetCorePaint.setAlpha(coreAlpha);
 
-        if (aboveHorizon) {
-            canvas.drawCircle(x, y, glowRadius, planetGlowPaint);
-            canvas.drawCircle(x, y, radius, planetCorePaint);
-            if ("planet_jupiter".equals(id)) {
-                // Subtle terracotta-amber equatorial belt across Jupiter's cream disc
-                planetRingPaint.setColor(redLightMode ? Color.argb(140, 185, 28, 28) : Color.argb(175, 192, 108, 68));
-                planetRingPaint.setStrokeWidth(1.5f * density);
-                canvas.save();
-                canvas.rotate(-12f, x, y);
-                canvas.drawLine(x - radius * 0.86f, y - radius * 0.22f, x + radius * 0.86f, y - radius * 0.22f, planetRingPaint);
-                canvas.drawLine(x - radius * 0.82f, y + radius * 0.24f, x + radius * 0.82f, y + radius * 0.24f, planetRingPaint);
-                canvas.restore();
-                planetRingPaint.setStrokeWidth(1.6f * density);
-            }
-        } else {
-            canvas.drawCircle(x, y, radius + 2f * density, belowHorizonRingPaint);
+        canvas.drawCircle(x, y, glowRadius, planetGlowPaint);
+        canvas.drawCircle(x, y, radius, planetCorePaint);
+        planetCorePaint.setAlpha(255);
+
+        if ("planet_jupiter".equals(id)) {
+            // Subtle terracotta-amber equatorial belt across Jupiter's cream disc
+            int bandAlpha = Math.round((redLightMode ? 140 : 175) * horizonAlphaFactor);
+            planetRingPaint.setColor(redLightMode
+                    ? Color.argb(bandAlpha, 185, 28, 28)
+                    : Color.argb(bandAlpha, 192, 108, 68));
+            planetRingPaint.setStrokeWidth(1.5f * density);
+            canvas.save();
+            canvas.rotate(-12f, x, y);
+            canvas.drawLine(x - radius * 0.86f, y - radius * 0.22f, x + radius * 0.86f, y - radius * 0.22f, planetRingPaint);
+            canvas.drawLine(x - radius * 0.82f, y + radius * 0.24f, x + radius * 0.82f, y + radius * 0.24f, planetRingPaint);
+            canvas.restore();
+            planetRingPaint.setStrokeWidth(1.6f * density);
         }
 
         if ("planet_saturn".equals(id)) {
-            planetRingPaint.setColor(planetColor);
+            planetRingPaint.setColor(Color.argb(coreAlpha, Color.red(planetColor), Color.green(planetColor), Color.blue(planetColor)));
             canvas.save();
             canvas.rotate(-22f, x, y);
             canvas.drawOval(x - radius * 2.1f, y - radius * 0.6f, x + radius * 2.1f, y + radius * 0.6f, planetRingPaint);
             canvas.restore();
         } else if ("planet_uranus".equals(id)) {
-            planetRingPaint.setColor(Color.argb(140, Color.red(planetColor), Color.green(planetColor), Color.blue(planetColor)));
+            planetRingPaint.setColor(Color.argb(Math.round(140 * horizonAlphaFactor), Color.red(planetColor), Color.green(planetColor), Color.blue(planetColor)));
             canvas.save();
             canvas.rotate(75f, x, y);
             canvas.drawOval(x - radius * 1.65f, y - radius * 0.42f, x + radius * 1.65f, y + radius * 0.42f, planetRingPaint);
@@ -2077,17 +2058,13 @@ public class SkyOverlayView extends View {
         int moonColor = redLightMode ? Color.rgb(248, 113, 113) : Color.rgb(232, 236, 245);
         int moonShadowColor = redLightMode ? 0xE03A070B : 0xEA1A2030;
 
-        planetGlowPaint.setColor(Color.argb(85, Color.red(moonColor), Color.green(moonColor), Color.blue(moonColor)));
+        float moonAlphaScale = aboveHorizon ? 1.0f : (155f / 255f);
+        planetGlowPaint.setColor(Color.argb(Math.round(85 * moonAlphaScale), Color.red(moonColor), Color.green(moonColor), Color.blue(moonColor)));
         planetCorePaint.setColor(moonColor);
         moonShadowPaint.setColor(moonShadowColor);
 
-        if (aboveHorizon) {
-            canvas.drawCircle(x, y, radius * 2.1f, planetGlowPaint);
-            drawMoonPhaseDisc(canvas, moon, x, y, radius, density, 1.0f);
-        } else {
-            drawMoonPhaseDisc(canvas, moon, x, y, radius, density, 0.52f);
-            canvas.drawCircle(x, y, radius + 2.5f * density, belowHorizonRingPaint);
-        }
+        canvas.drawCircle(x, y, radius * 2.1f, planetGlowPaint);
+        drawMoonPhaseDisc(canvas, moon, x, y, radius, density, moonAlphaScale);
 
         String moonPrimaryLabel = String.format(
                 Locale.US, "Moon • %s %.0f%%", moon.getPhaseName(), moon.getIlluminationPercent()

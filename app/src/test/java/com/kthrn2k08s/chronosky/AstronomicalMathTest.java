@@ -575,11 +575,15 @@ public class AstronomicalMathTest {
                 10.0,
                 utcMillis
         );
-        assertEquals("Expected 10 Solar System bodies (Sun, Moon, Mercury..Pluto)", 10, solar.size());
+        assertEquals("Expected 14 sky Solar System bodies (Sun, Moon, Mercury..Neptune + 5 dwarf planets)", 14, solar.size());
 
         boolean sawSun = false;
         boolean sawMoon = false;
+        boolean sawCeres = false;
         boolean sawPluto = false;
+        boolean sawHaumea = false;
+        boolean sawMakemake = false;
+        boolean sawEris = false;
         for (com.kthrn2k08s.chronosky.domain.CelestialBody b : solar) {
             assertTrue("Azimuth out of range for " + b.getName(), b.getAzimuthDeg() >= 0.0 && b.getAzimuthDeg() < 360.0);
             assertTrue("Elevation out of range for " + b.getName(), b.getElevationDeg() >= -90.0 && b.getElevationDeg() <= 90.0);
@@ -590,13 +594,30 @@ public class AstronomicalMathTest {
                 Moon m = (Moon) b;
                 assertFalse("Moon phase name must not be empty", m.getPhaseName().trim().isEmpty());
                 assertTrue(m.getIlluminationPercent() >= 0.0 && m.getIlluminationPercent() <= 100.0);
+            } else if ("planet_ceres".equals(b.getId())) {
+                sawCeres = true;
+                assertEquals("#A8A39D", ((Planet) b).getColorHex());
             } else if ("planet_pluto".equals(b.getId())) {
                 sawPluto = true;
                 assertEquals("#C9B39B", ((Planet) b).getColorHex());
                 assertTrue("Pluto apparent mag should be realistic ~13-16", b.getMagnitude() > 12.0 && b.getMagnitude() < 16.5);
+            } else if ("planet_haumea".equals(b.getId())) {
+                sawHaumea = true;
+                assertEquals("#E6ECF5", ((Planet) b).getColorHex());
+            } else if ("planet_makemake".equals(b.getId())) {
+                sawMakemake = true;
+                assertEquals("#C88A6B", ((Planet) b).getColorHex());
+            } else if ("planet_eris".equals(b.getId())) {
+                sawEris = true;
+                assertEquals("#DCE3EC", ((Planet) b).getColorHex());
             }
         }
-        assertTrue(sawSun && sawMoon && sawPluto);
+        assertTrue(sawSun && sawMoon && sawCeres && sawPluto && sawHaumea && sawMakemake && sawEris);
+
+        // Exact 3-anchor texture coordinate grid scaling (Andromeda 1024px on 512px .fab grid vs 1:1 512px/256px/128px)
+        assertEquals(2.0f, ConstellationArtResolver.computeAnchorTextureScale(1024, 428f, 1024), 0.001f);
+        assertEquals(1.0f, ConstellationArtResolver.computeAnchorTextureScale(512, 477f, 512), 0.001f);
+        assertEquals(1.0f, ConstellationArtResolver.computeAnchorTextureScale(256, 249f, 256), 0.001f);
 
         // OrientationFilter elevation telemetry must stay strictly clamped inside [-90, +90]
         float[] uprightNorth = {1f, 0f, 0f, 0f, 0f, -1f, 0f, 1f, 0f};
@@ -628,6 +649,15 @@ public class AstronomicalMathTest {
         );
         assertFalse("Searching 'pluto' must never return 0 results", plutoHits.isEmpty());
         assertEquals("planet_pluto", plutoHits.get(0).getId());
+
+        List<com.kthrn2k08s.chronosky.domain.CelestialBody> dwarfHits = QuickSearchBottomSheet.filterInMemoryCatalog(
+                java.util.Collections.emptyList(), "dwarf", 13.04, 80.05, 10.0, utcMillis
+        );
+        assertEquals("Searching 'dwarf' must return all 5 IAU dwarf planets", 5, dwarfHits.size());
+        assertFalse(QuickSearchBottomSheet.filterInMemoryCatalog(java.util.Collections.emptyList(), "ceres", 13.04, 80.05, 10.0, utcMillis).isEmpty());
+        assertFalse(QuickSearchBottomSheet.filterInMemoryCatalog(java.util.Collections.emptyList(), "haumea", 13.04, 80.05, 10.0, utcMillis).isEmpty());
+        assertFalse(QuickSearchBottomSheet.filterInMemoryCatalog(java.util.Collections.emptyList(), "makemake", 13.04, 80.05, 10.0, utcMillis).isEmpty());
+        assertFalse(QuickSearchBottomSheet.filterInMemoryCatalog(java.util.Collections.emptyList(), "eris", 13.04, 80.05, 10.0, utcMillis).isEmpty());
 
         // Version 3.0.0 check
         File gradleFile = new File("build.gradle.kts");
