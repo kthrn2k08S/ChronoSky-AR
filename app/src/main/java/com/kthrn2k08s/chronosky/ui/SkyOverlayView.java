@@ -130,7 +130,6 @@ public class SkyOverlayView extends View {
     public static final double MAX_VERTICAL_FOV_DEG = 100.0; // 0.7x wide-field view
     public static final double WIDE_ZOOM_THRESHOLD_FOV_DEG = 65.0;
     public static final int MAX_ACTIVE_CONSTELLATIONS = 1;
-    private static final int MAX_ART_DIMENSION_PX = 512;
     private static final int MAX_QUADTREE_STARS_PER_FRAME = 12000;
     private static final int MAX_CANDIDATE_LABELS_PER_FRAME = 512;
     private static final int MAX_OCCUPIED_LABEL_RECTS = 160;
@@ -1430,12 +1429,26 @@ public class SkyOverlayView extends View {
             Constellation.Edge edge = edges.get(i);
             Constellation.Node n1 = nodes.get(edge.getFromIndex());
             Constellation.Node n2 = nodes.get(edge.getToIndex());
-            boolean bothBelow = n1.getElevationDeg() < 0.0 && n2.getElevationDeg() < 0.0;
+            double az1 = n1.getAzimuthDeg();
+            double el1 = n1.getElevationDeg();
+            double az2 = n2.getAzimuthDeg();
+            double el2 = n2.getElevationDeg();
+            boolean bothBelow = el1 < 0.0 && el2 < 0.0;
             if (visibleOnlyMode && bothBelow) {
                 continue;
             }
-            boolean v1 = projectCelestial(n1.getAzimuthDeg(), n1.getElevationDeg(), width, height, scratchXy);
-            boolean v2 = projectCelestial(n2.getAzimuthDeg(), n2.getElevationDeg(), width, height, scratchXy2);
+            if (visibleOnlyMode && (el1 < 0.0 || el2 < 0.0)) {
+                double[] clipped = clipSegmentToHorizon(az1, el1, az2, el2);
+                if (el1 < 0.0) {
+                    az1 = clipped[0];
+                    el1 = clipped[1];
+                } else {
+                    az2 = clipped[0];
+                    el2 = clipped[1];
+                }
+            }
+            boolean v1 = projectCelestial(az1, el1, width, height, scratchXy);
+            boolean v2 = projectCelestial(az2, el2, width, height, scratchXy2);
             if (v1 && v2) {
                 float endX = scratchXy[0] + (scratchXy2[0] - scratchXy[0]) * segT;
                 float endY = scratchXy[1] + (scratchXy2[1] - scratchXy[1]) * segT;
@@ -1624,16 +1637,26 @@ public class SkyOverlayView extends View {
         bitmap.setPixels(pixels, 0, w, 0, 0, w, h);
     }
 
-    private static int calculateInSampleSize(int width, int height, int reqWidth, int reqHeight) {
-        int inSampleSize = 1;
-        if (height > reqHeight || width > reqWidth) {
-            int halfHeight = height / 2;
-            int halfWidth = width / 2;
-            while ((halfHeight / inSampleSize) >= reqHeight && (halfWidth / inSampleSize) >= reqWidth) {
-                inSampleSize *= 2;
-            }
-        }
-        return inSampleSize;
+    private static double[] clipSegmentToHorizon(double az1Deg, double el1Deg, double az2Deg, double el2Deg) {
+        double a1 = Math.toRadians(az1Deg);
+        double e1 = Math.toRadians(el1Deg);
+        double a2 = Math.toRadians(az2Deg);
+        double e2 = Math.toRadians(el2Deg);
+
+        double x1 = Math.cos(e1) * Math.sin(a1);
+        double y1 = Math.cos(e1) * Math.cos(a1);
+        double z1 = Math.sin(e1);
+
+        double x2 = Math.cos(e2) * Math.sin(a2);
+        double y2 = Math.cos(e2) * Math.cos(a2);
+        double z2 = Math.sin(e2);
+
+        double dz = z2 - z1;
+        double t = Math.abs(dz) > 1e-9 ? Math.max(0.0, Math.min(1.0, -z1 / dz)) : 0.5;
+        double cx = x1 + t * (x2 - x1);
+        double cy = y1 + t * (y2 - y1);
+        double clipAz = (Math.toDegrees(Math.atan2(cx, cy)) + 360.0) % 360.0;
+        return new double[]{clipAz, 0.0};
     }
 
     private void drawQuadtreeAndNamedStarfield(Canvas canvas, int width, int height, double maxVisibleMag) {
@@ -2014,17 +2037,24 @@ public class SkyOverlayView extends View {
             return;
         }
 
-        if (aboveHorizon) {
-            sunCoronaOuterPaint.setColor(redLightMode ? 0x66DC2626 : 0x73FF6F00);
-            sunCoronaInnerPaint.setColor(redLightMode ? 0xCCEF4444 : 0xE6FFB300);
-            sunCorePaint.setColor(redLightMode ? 0xFFFECACA : 0xFFFFF4B8);
+        float horizonAlphaFactor = aboveHorizon ? 1.0f : (155f / 255f);
+        int coreAlpha = aboveHorizon ? 255 : 155;
+        int outerAlpha = Math.round((redLightMode ? 0x66 : 0x73) * horizonAlphaFactor);
+        int innerAlpha = Math.round((redLightMode ? 0xCC : 0xE6) * horizonAlphaFactor);
 
-            canvas.drawCircle(x, y, coreRadius * 3.0f, sunCoronaOuterPaint);
-            canvas.drawCircle(x, y, coreRadius * 1.65f, sunCoronaInnerPaint);
-            canvas.drawCircle(x, y, coreRadius, sunCorePaint);
-        } else {
-            canvas.drawCircle(x, y, coreRadius + 3f * density, belowHorizonRingPaint);
-        }
+        sunCoronaOuterPaint.setColor(redLightMode
+                ? Color.argb(outerAlpha, 220, 38, 38)
+                : Color.argb(outerAlpha, 255, 111, 0));
+        sunCoronaInnerPaint.setColor(redLightMode
+                ? Color.argb(innerAlpha, 239, 68, 68)
+                : Color.argb(innerAlpha, 255, 179, 0));
+        sunCorePaint.setColor(redLightMode ? 0xFFFECACA : 0xFFFFF4B8);
+        sunCorePaint.setAlpha(coreAlpha);
+
+        canvas.drawCircle(x, y, coreRadius * 3.0f, sunCoronaOuterPaint);
+        canvas.drawCircle(x, y, coreRadius * 1.65f, sunCoronaInnerPaint);
+        canvas.drawCircle(x, y, coreRadius, sunCorePaint);
+        sunCorePaint.setAlpha(255);
 
         int sunLabelColor = redLightMode ? Color.rgb(252, 165, 165) : 0xFFFFF4B8;
         String sunSubText = (!aboveHorizon && !visibleOnlyMode)

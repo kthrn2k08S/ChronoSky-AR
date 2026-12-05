@@ -29,6 +29,7 @@ public final class AstrometricsDatabaseHelper {
 
     public static final class StarAstrometrics {
         public final int hipId;
+        public final int hdId;
         public final String tycId;
         public final String properName;
         public final String bayerFlam;
@@ -46,12 +47,13 @@ public final class AstrometricsDatabaseHelper {
         public final String description;
 
         StarAstrometrics(
-                int hipId, String tycId, String properName, String bayerFlam, String constellation,
+                int hipId, int hdId, String tycId, String properName, String bayerFlam, String constellation,
                 double raHours, double decDeg, double magnitude, double absMag,
                 String spectralClass, double colorIndexBv, int effectiveTempK,
                 double distanceLy, double luminositySolar, double radialVelKms, String description
         ) {
             this.hipId = hipId;
+            this.hdId = hdId;
             this.tycId = tycId != null ? tycId : "";
             this.properName = properName;
             this.bayerFlam = bayerFlam;
@@ -99,9 +101,9 @@ public final class AstrometricsDatabaseHelper {
     }
 
     private static final String ASSET_DB_NAME = "chronosky_astrometrics.db";
-    private static final String LOCAL_DB_NAME = "chronosky_astrometrics_v4.db";
+    private static final String LOCAL_DB_NAME = "chronosky_astrometrics_v5.db";
     private static final String PREF_NAME = "chronosky_db_prefs";
-    private static final String PREF_DB_READY_KEY = "db_extracted_v4";
+    private static final String PREF_DB_READY_KEY = "db_extracted_v5";
 
     private static volatile AstrometricsDatabaseHelper instance;
     private final Context appContext;
@@ -160,6 +162,7 @@ public final class AstrometricsDatabaseHelper {
     private void ensureSearchIndexes(@NonNull SQLiteDatabase db) {
         try {
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_stars_hip ON stars_astrometrics(hip_id)");
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_stars_hd ON stars_astrometrics(hd_id)");
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_stars_tyc ON stars_astrometrics(tyc_id)");
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_stars_proper_mag ON stars_astrometrics(proper_name, magnitude)");
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_stars_bayer_mag ON stars_astrometrics(bayer_flam, magnitude)");
@@ -228,12 +231,31 @@ public final class AstrometricsDatabaseHelper {
                 String tycLike = tycPrefix + "%";
                 String sql = "SELECT hip_id, proper_name, bayer_flam, constellation, ra_hours, dec_deg, "
                         + "magnitude, abs_mag, spectral_class, color_index_bv, effective_temp_k, "
-                        + "distance_ly, luminosity_solar, radial_vel_kms, description, tyc_id "
+                        + "distance_ly, luminosity_solar, radial_vel_kms, description, tyc_id, hd_id "
                         + "FROM stars_astrometrics "
                         + "WHERE tyc_id = ? OR tyc_id LIKE ? "
                         + "ORDER BY CASE WHEN tyc_id = ? THEN 0 ELSE 1 END, magnitude ASC "
                         + "LIMIT " + limit;
                 try (Cursor c = db.rawQuery(sql, new String[]{exactTyc, tycLike, exactTyc})) {
+                    while (c.moveToNext()) {
+                        results.add(readStarRow(c));
+                    }
+                }
+                return results;
+            }
+
+            String hdDigits = extractHdDigitsIfHdQuery(q);
+            if (!hdDigits.isEmpty()) {
+                int exactHd = parseIntSafe(hdDigits, -1);
+                String hdPrefix = hdDigits + "%";
+                String sql = "SELECT hip_id, proper_name, bayer_flam, constellation, ra_hours, dec_deg, "
+                        + "magnitude, abs_mag, spectral_class, color_index_bv, effective_temp_k, "
+                        + "distance_ly, luminosity_solar, radial_vel_kms, description, tyc_id, hd_id "
+                        + "FROM stars_astrometrics "
+                        + "WHERE hd_id = ? OR (hd_id > 0 AND CAST(hd_id AS TEXT) LIKE ?) "
+                        + "ORDER BY CASE WHEN hd_id = ? THEN 0 ELSE 1 END, magnitude ASC "
+                        + "LIMIT " + limit;
+                try (Cursor c = db.rawQuery(sql, new String[]{String.valueOf(exactHd), hdPrefix, String.valueOf(exactHd)})) {
                     while (c.moveToNext()) {
                         results.add(readStarRow(c));
                     }
@@ -247,7 +269,7 @@ public final class AstrometricsDatabaseHelper {
                 String hipPrefix = hipDigits + "%";
                 String sql = "SELECT hip_id, proper_name, bayer_flam, constellation, ra_hours, dec_deg, "
                         + "magnitude, abs_mag, spectral_class, color_index_bv, effective_temp_k, "
-                        + "distance_ly, luminosity_solar, radial_vel_kms, description, tyc_id "
+                        + "distance_ly, luminosity_solar, radial_vel_kms, description, tyc_id, hd_id "
                         + "FROM stars_astrometrics "
                         + "WHERE hip_id = ? OR (hip_id > 0 AND CAST(hip_id AS TEXT) LIKE ?) "
                         + "ORDER BY CASE WHEN hip_id = ? THEN 0 ELSE 1 END, magnitude ASC "
@@ -265,7 +287,7 @@ public final class AstrometricsDatabaseHelper {
             String prefixLike = q + "%";
             String sql = "SELECT hip_id, proper_name, bayer_flam, constellation, ra_hours, dec_deg, "
                     + "magnitude, abs_mag, spectral_class, color_index_bv, effective_temp_k, "
-                    + "distance_ly, luminosity_solar, radial_vel_kms, description, tyc_id "
+                    + "distance_ly, luminosity_solar, radial_vel_kms, description, tyc_id, hd_id "
                     + "FROM stars_astrometrics "
                     + "WHERE proper_name LIKE ? OR bayer_flam LIKE ? OR bayer_flam LIKE ? OR proper_name LIKE ? "
                     + "ORDER BY CASE WHEN proper_name LIKE ? THEN 0 "
@@ -284,6 +306,7 @@ public final class AstrometricsDatabaseHelper {
     @NonNull
     private static StarAstrometrics readStarRow(@NonNull Cursor c) {
         String tycId = c.getColumnCount() > 15 ? c.getString(15) : "";
+        int hdId = c.getColumnCount() > 16 ? c.getInt(16) : 0;
         String desc = c.getString(14);
         if ((desc == null || desc.isEmpty()) && tycId != null && !tycId.isEmpty()) {
             desc = String.format(
@@ -293,11 +316,29 @@ public final class AstrometricsDatabaseHelper {
             );
         }
         return new StarAstrometrics(
-                c.getInt(0), tycId, c.getString(1), c.getString(2), c.getString(3),
+                c.getInt(0), hdId, tycId, c.getString(1), c.getString(2), c.getString(3),
                 c.getDouble(4), c.getDouble(5), c.getDouble(6), c.getDouble(7),
                 c.getString(8), c.getDouble(9), c.getInt(10),
                 c.getDouble(11), c.getDouble(12), c.getDouble(13), desc != null ? desc : ""
         );
+    }
+
+    @NonNull
+    public static String extractHdDigitsIfHdQuery(@NonNull String raw) {
+        String lower = raw.trim().toLowerCase(Locale.ROOT);
+        if (!lower.startsWith("hd")) {
+            return "";
+        }
+        lower = lower.substring(2).trim();
+        if (lower.isEmpty()) {
+            return "";
+        }
+        for (int i = 0; i < lower.length(); i++) {
+            if (!Character.isDigit(lower.charAt(i))) {
+                return "";
+            }
+        }
+        return lower;
     }
 
     @NonNull
@@ -411,7 +452,7 @@ public final class AstrometricsDatabaseHelper {
             try (Cursor c = db.rawQuery(
                     "SELECT hip_id, proper_name, bayer_flam, constellation, ra_hours, dec_deg, "
                             + "magnitude, abs_mag, spectral_class, color_index_bv, effective_temp_k, "
-                            + "distance_ly, luminosity_solar, radial_vel_kms, description, tyc_id "
+                            + "distance_ly, luminosity_solar, radial_vel_kms, description, tyc_id, hd_id "
                             + "FROM stars_astrometrics WHERE hip_id = ? LIMIT 1",
                     new String[]{String.valueOf(hipId)})) {
                 if (c.moveToFirst()) {
@@ -434,7 +475,7 @@ public final class AstrometricsDatabaseHelper {
             try (Cursor c = db.rawQuery(
                     "SELECT hip_id, proper_name, bayer_flam, constellation, ra_hours, dec_deg, "
                             + "magnitude, abs_mag, spectral_class, color_index_bv, effective_temp_k, "
-                            + "distance_ly, luminosity_solar, radial_vel_kms, description, tyc_id "
+                            + "distance_ly, luminosity_solar, radial_vel_kms, description, tyc_id, hd_id "
                             + "FROM stars_astrometrics WHERE tyc_id = ? LIMIT 1",
                     new String[]{normalized})) {
                 if (c.moveToFirst()) {

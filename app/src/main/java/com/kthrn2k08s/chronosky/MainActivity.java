@@ -43,6 +43,7 @@ import com.google.common.util.concurrent.ListenableFuture;
 import com.kthrn2k08s.chronosky.data.AstrometricsDatabaseHelper;
 import com.kthrn2k08s.chronosky.domain.CelestialBody;
 import com.kthrn2k08s.chronosky.domain.CelestialFactory;
+import com.kthrn2k08s.chronosky.domain.Constellation;
 import com.kthrn2k08s.chronosky.domain.Moon;
 import com.kthrn2k08s.chronosky.location.GnssFix;
 import com.kthrn2k08s.chronosky.location.GnssTelemetry;
@@ -678,6 +679,21 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void applyPendingGuidedTarget() {
+        CelestialBody activeGuided = skyOverlayView.getGuidedTarget();
+        if (activeGuided instanceof Constellation && ((Constellation) activeGuided).getNodes().isEmpty()) {
+            for (int i = 0; i < catalog.size(); i++) {
+                CelestialBody b = catalog.get(i);
+                if (b instanceof Constellation
+                        && b.getId().equals(activeGuided.getId())
+                        && !((Constellation) b).getNodes().isEmpty()) {
+                    skyOverlayView.setGuidedTarget(b);
+                    if (currentLockedBody == activeGuided) {
+                        updateAutoLockCard(b);
+                    }
+                    break;
+                }
+            }
+        }
         if (pendingGuidedTargetId == null) {
             return;
         }

@@ -408,10 +408,14 @@ public class AstronomicalMathTest {
         assertFalse("Purged Barnard dark nebulae must not exist in dso.json", dsoText.contains("Barnard"));
         assertFalse("Purged dark nebula type dn must not exist in dso.json", dsoText.contains("\"dsoType\":\"dn\""));
         String planetsText = readAllText(new File(assetDir, "planets.json"));
-        assertEquals("Expected all 8 bodies (Mercury..Neptune + Pluto) in planets.json", 8, countOccurrences(planetsText, "\"id\""));
+        assertEquals("Expected all 12 bodies (Mercury..Neptune + 5 dwarf planets) in planets.json", 12, countOccurrences(planetsText, "\"id\""));
         assertTrue(planetsText.contains("\"Uranus\""));
         assertTrue(planetsText.contains("\"Neptune\""));
+        assertTrue(planetsText.contains("\"Ceres\""));
         assertTrue(planetsText.contains("\"Pluto\""));
+        assertTrue(planetsText.contains("\"Haumea\""));
+        assertTrue(planetsText.contains("\"Makemake\""));
+        assertTrue(planetsText.contains("\"Eris\""));
         assertTrue(planetsText.contains("#B5B0A8"));
         assertTrue(planetsText.contains("#FFF3D1"));
         assertTrue(planetsText.contains("#E2583E"));
@@ -419,12 +423,19 @@ public class AstronomicalMathTest {
         assertTrue(planetsText.contains("#EAD39C"));
         assertTrue(planetsText.contains("#8CE0E8"));
         assertTrue(planetsText.contains("#3F6CE8"));
+        assertTrue(planetsText.contains("#A8A39D"));
         assertTrue(planetsText.contains("#C9B39B"));
+        assertTrue(planetsText.contains("#E6ECF5"));
+        assertTrue(planetsText.contains("#C88A6B"));
+        assertTrue(planetsText.contains("#DCE3EC"));
 
         // Unified Search Everything normalization & badge formatting
         assertEquals("32349", AstrometricsDatabaseHelper.extractHipDigitsIfNumericQuery("HIP 32349"));
         assertEquals("32349", AstrometricsDatabaseHelper.extractHipDigitsIfNumericQuery("32349"));
         assertEquals("", AstrometricsDatabaseHelper.extractHipDigitsIfNumericQuery("Alpha Cen"));
+        assertEquals("48915", AstrometricsDatabaseHelper.extractHdDigitsIfHdQuery("HD 48915"));
+        assertEquals("48915", AstrometricsDatabaseHelper.extractHdDigitsIfHdQuery("hd48915"));
+        assertEquals("", AstrometricsDatabaseHelper.extractHdDigitsIfHdQuery("HIP 32349"));
         assertEquals("alp%cen", AstrometricsDatabaseHelper.normalizeGreekAbbreviationsForSqlLike("Alpha Cen"));
         assertEquals("bet%ori", AstrometricsDatabaseHelper.normalizeGreekAbbreviationsForSqlLike("Beta Ori"));
         assertEquals("GALAXY", QuickSearchBottomSheet.formatCategoryBadge(m31));

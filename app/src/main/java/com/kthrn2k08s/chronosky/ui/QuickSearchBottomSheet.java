@@ -44,8 +44,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Unified "Search Everything" Material 3 Bottom Sheet spanning all 5 astronomical catalogs:
- * Solar System (Sun, Moon phase, 7 major planets + Pluto), 88 IAU Constellations (name + code),
- * 215 verified Galaxies/Nebulae/Clusters, 118,217 SQLite stars (name, Bayer/Flamsteed, HIP),
+ * Solar System (Sun, Moon phase, 7 major planets + 5 dwarf planets), 88 IAU Constellations (name + code),
+ * 215 verified Galaxies/Nebulae/Clusters, 525,000 SQLite stars (name, Bayer/Flamsteed, HIP, TYC, HD),
  * and tracked Satellites, with <50ms debounced query updates.
  */
 public class QuickSearchBottomSheet extends BottomSheetDialogFragment {
@@ -355,8 +355,8 @@ public class QuickSearchBottomSheet extends BottomSheetDialogFragment {
                     continue;
                 }
                 String catalogTag = r.hipId > 0
-                        ? ("HIP " + r.hipId)
-                        : (!r.tycId.isEmpty() ? r.tycId : "Catalog Star");
+                        ? ("HIP " + r.hipId + (r.hdId > 0 ? " • HD " + r.hdId : ""))
+                        : (!r.tycId.isEmpty() ? r.tycId : (r.hdId > 0 ? "HD " + r.hdId : "Catalog Star"));
                 String displayName = !r.properName.isEmpty()
                         ? r.properName
                         : (!r.bayerFlam.isEmpty() ? r.bayerFlam : catalogTag);
